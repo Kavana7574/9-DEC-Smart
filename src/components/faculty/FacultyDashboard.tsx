@@ -17,7 +17,8 @@ import {
   Radio,
   Sparkles,
   TrendingUp,
-  Cpu
+  Cpu,
+  CalendarCheck2
 } from 'lucide-react';
 import { AssignLabView } from './AssignLabView.tsx';
 import { SubmissionsView } from './SubmissionsView.tsx';
@@ -27,6 +28,8 @@ import { LiveMonitoringView } from './LiveMonitoringView.tsx';
 import { PerformanceAnalysisView } from './PerformanceAnalysisView.tsx';
 import { ScoreExportView } from './ScoreExportView.tsx';
 import { Judge0SettingsModal } from './Judge0SettingsModal.tsx';
+import { AttendanceManagementView } from './AttendanceManagementView.tsx';
+import { NotificationBell } from '../common/NotificationBell.tsx';
 import { UnauthorizedAccess } from '../common/UnauthorizedAccess.tsx';
 
 interface FacultyDashboardProps {
@@ -42,6 +45,7 @@ type FacultyTab =
   | 'enrollment'
   | 'quizzes'
   | 'monitoring'
+  | 'absence'
   | 'scores';
 
 export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user }) => {
@@ -53,18 +57,22 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user }) => {
   const [activeTab, setActiveTab] = useState<FacultyTab>('overview');
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [liveStudents, setLiveStudents] = useState<any[]>([]);
+  const [pendingAbsenceCount, setPendingAbsenceCount] = useState<number>(0);
+  const [absenceRefreshSignal, setAbsenceRefreshSignal] = useState<number>(0);
   const [showJudge0Modal, setShowJudge0Modal] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
   const loadData = async () => {
     setIsLoading(true);
     try {
-      const [assignRes, liveRes] = await Promise.all([
+      const [assignRes, liveRes, absenceRes] = await Promise.all([
         api.getAssignments(),
-        api.getLiveMonitoring()
+        api.getLiveMonitoring(),
+        api.getFacultyLabAbsenceRequests().catch(() => ({ counts: { pending: 0 } }))
       ]);
       setAssignments(assignRes.assignments || []);
       setLiveStudents(liveRes.students || []);
+      setPendingAbsenceCount(absenceRes.counts?.pending || 0);
     } catch (e) {
       console.error(e);
     } finally {
@@ -98,7 +106,25 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user }) => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
+          <NotificationBell
+            role={user.role}
+            onNewNotification={() => {
+              setAbsenceRefreshSignal((s) => s + 1);
+              api
+                .getFacultyLabAbsenceRequests()
+                .then((res) => setPendingAbsenceCount(res.counts?.pending || 0))
+                .catch(() => {});
+            }}
+            onRequestUpdated={() => {
+              setAbsenceRefreshSignal((s) => s + 1);
+              api
+                .getFacultyLabAbsenceRequests()
+                .then((res) => setPendingAbsenceCount(res.counts?.pending || 0))
+                .catch(() => {});
+            }}
+          />
+
           <button
             onClick={() => setShowJudge0Modal(true)}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer"
@@ -144,7 +170,7 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user }) => {
           }`}
         >
           <BookOpen className="w-4 h-4 text-emerald-400" />
-          <span>Record Marks (20)</span>
+          <span>Lab Journal Marks</span>
         </button>
 
         <button
@@ -213,6 +239,23 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user }) => {
           {onlineStudentsCount > 0 && (
             <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-mono">
               {onlineStudentsCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          onClick={() => setActiveTab('absence')}
+          className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition cursor-pointer ${
+            activeTab === 'absence'
+              ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
+              : 'text-slate-400 hover:text-white hover:bg-slate-800'
+          }`}
+        >
+          <CalendarCheck2 className="w-4 h-4 text-cyan-400" />
+          <span>Attendance</span>
+          {pendingAbsenceCount > 0 && (
+            <span className="px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-300 text-[10px] font-mono tabular-nums">
+              {pendingAbsenceCount}
             </span>
           )}
         </button>
@@ -415,6 +458,13 @@ export const FacultyDashboard: React.FC<FacultyDashboardProps> = ({ user }) => {
 
         {activeTab === 'monitoring' && (
           <LiveMonitoringView />
+        )}
+
+        {activeTab === 'absence' && (
+          <AttendanceManagementView
+            externalRefreshSignal={absenceRefreshSignal}
+            onCountsChanged={(c) => setPendingAbsenceCount(c.pending)}
+          />
         )}
 
         {activeTab === 'scores' && (

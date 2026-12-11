@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ALL_BRANCHES, ALL_SEMESTERS, ALL_BATCHES, ScoreExportStudent } from '../../types.ts';
 import { api } from '../../services/api.ts';
+import { downloadScoresXlsx } from '../../utils/excelSpreadsheets.ts';
 import {
   Download,
   FileSpreadsheet,
@@ -89,11 +90,12 @@ export const ScoreExportView: React.FC = () => {
       'Evaluated Labs',
       'Total Code Runs',
       'Execution Penalty (>7 runs)',
-      'Copy/Paste Violations (-40)',
-      'Slot Attendance (/20)',
-      'Record Marks (/20)',
-      'Conduction Marks (/40)',
-      'Quiz Marks (/20)',
+      'Copy/Paste Violations',
+      'Hands-on Exec (60-70%)',
+      'Viva/Quiz (15-20%)',
+      'Lab Journal (10-15%)',
+      'Allocated Earned',
+      'Allocated Total',
       'Final Score (/100)'
     ];
 
@@ -110,10 +112,11 @@ export const ScoreExportView: React.FC = () => {
       st.totalExecutions,
       st.totalPenaltyDeducted,
       st.copyPasteViolations ?? 0,
-      st.slotAttendanceMarks ?? 0,
-      st.recordMarks ?? 0,
       st.conductionMarks ?? 0,
       st.quizMarks ?? 0,
+      st.recordMarks ?? 0,
+      st.allocatedEarnedMarks ?? 0,
+      st.allocatedTotalMarks ?? 0,
       st.overallScore
     ]);
 
@@ -139,6 +142,14 @@ export const ScoreExportView: React.FC = () => {
     setTimeout(() => setDownloadSuccess(null), 5000);
   };
 
+  const handleDownloadExcel = () => {
+    if (students.length === 0) return;
+    const filename = `${buildFilterSlug()}.xlsx`;
+    downloadScoresXlsx(filename, students, { branch, semester, batch });
+    setDownloadSuccess(`Downloaded Excel workbook ${filename} (${students.length} student record${students.length === 1 ? '' : 's'}).`);
+    setTimeout(() => setDownloadSuccess(null), 5000);
+  };
+
   const avgOverall = students.length > 0
     ? Math.round(students.reduce((sum, s) => sum + s.overallScore, 0) / students.length)
     : 0;
@@ -155,11 +166,11 @@ export const ScoreExportView: React.FC = () => {
             Download Student Scores
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Select Branch, Semester, and Batch to preview and download student lab, quiz, and overall score sheets as CSV.
+            Select Branch, Semester, and Batch to preview and download student lab, quiz, and overall score sheets as Excel (.xlsx) or CSV.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={loadScores}
             disabled={isLoading}
@@ -170,12 +181,22 @@ export const ScoreExportView: React.FC = () => {
           </button>
 
           <button
-            onClick={handleDownloadCsv}
+            onClick={handleDownloadExcel}
             disabled={isLoading || students.length === 0}
             className="flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold shadow-lg shadow-emerald-600/25 transition cursor-pointer"
           >
-            <Download className="w-4 h-4" />
-            <span>Download Score CSV ({students.length})</span>
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>Download Excel (.xlsx) ({students.length})</span>
+          </button>
+
+          <button
+            onClick={handleDownloadCsv}
+            disabled={isLoading || students.length === 0}
+            title="Download plain CSV format"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-slate-200 border border-slate-700 text-xs font-semibold transition cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>.csv</span>
           </button>
         </div>
       </div>
@@ -347,16 +368,20 @@ export const ScoreExportView: React.FC = () => {
                   <th className="py-3 px-4">Student Name</th>
                   <th className="py-3 px-4">Branch &amp; Sem</th>
                   <th className="py-3 px-4">Batch</th>
-                  <th className="py-3 px-4">Slot (20)</th>
-                  <th className="py-3 px-4">Record (20)</th>
-                  <th className="py-3 px-4">Conduction (40)</th>
-                  <th className="py-3 px-4">Quiz (20)</th>
+                  <th className="py-3 px-4">Hands-on Exec (60-70%)</th>
+                  <th className="py-3 px-4">Viva/Quiz (15-20%)</th>
+                  <th className="py-3 px-4">Lab Journal (10-15%)</th>
+                  <th className="py-3 px-4">Allocated Pool</th>
                   <th className="py-3 px-4">Runs / Penalty</th>
                   <th className="py-3 px-4 text-right">Total (/100)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/80">
-                {students.map((st) => (
+                {students.map((st) => {
+                  const execWeight = st.executionWeight ?? 65;
+                  const vivaWeight = st.vivaWeight ?? 20;
+                  const journalWeight = st.journalWeight ?? 15;
+                  return (
                   <tr key={st.usn} className="hover:bg-slate-800/40 transition">
                     <td className="py-3 px-4 font-mono font-bold text-blue-400">{st.usn}</td>
                     <td className="py-3 px-4 font-semibold text-white">{st.name}</td>
@@ -366,14 +391,22 @@ export const ScoreExportView: React.FC = () => {
                         {st.batch}
                       </span>
                     </td>
-                    <td className="py-3 px-4 font-mono text-blue-300">{st.slotAttendanceMarks ?? 0}</td>
-                    <td className="py-3 px-4 font-mono text-emerald-300">{st.recordMarks ?? 0}</td>
-                    <td className="py-3 px-4 font-mono text-purple-300">{st.conductionMarks ?? 0}</td>
-                    <td className="py-3 px-4 font-mono text-amber-300">{st.quizMarks ?? 0}</td>
+                    <td className="py-3 px-4 font-mono text-purple-300">
+                      {st.conductionMarks ?? 0} <span className="text-[10px] text-slate-500">/ {execWeight}%</span>
+                    </td>
+                    <td className="py-3 px-4 font-mono text-amber-300">
+                      {st.quizMarks ?? 0} <span className="text-[10px] text-slate-500">/ {vivaWeight}%</span>
+                    </td>
+                    <td className="py-3 px-4 font-mono text-emerald-300">
+                      {st.recordMarks ?? 0} <span className="text-[10px] text-slate-500">/ {journalWeight}%</span>
+                    </td>
+                    <td className="py-3 px-4 font-mono text-cyan-300">
+                      {st.allocatedEarnedMarks ?? 0} / {st.allocatedTotalMarks ?? 0}
+                    </td>
                     <td className="py-3 px-4 font-mono text-[11px]">
                       <span className="text-slate-200">{st.totalExecutions}</span>
                       {(st.copyPasteViolations || 0) > 0 && (
-                        <span className="text-rose-400 ml-1">(-40 C/P)</span>
+                        <span className="text-rose-400 ml-1">(-{execWeight} C/P)</span>
                       )}
                       {st.totalPenaltyDeducted > 0 && (
                         <span className="text-rose-400 ml-1">(-{st.totalPenaltyDeducted})</span>
@@ -383,7 +416,8 @@ export const ScoreExportView: React.FC = () => {
                       {st.overallScore}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

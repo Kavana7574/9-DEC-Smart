@@ -19,9 +19,12 @@ import {
   ExternalLink,
   Upload,
   Save,
-  BookOpen
+  BookOpen,
+  FileSpreadsheet,
+  Download
 } from 'lucide-react';
 import { RecordMarkStudent } from '../../types.ts';
+import { downloadJournalMarksTemplateXlsx, parseExcelFileToRows } from '../../utils/excelSpreadsheets.ts';
 
 interface PerformanceAnalysisViewProps {
   initialSubTab?: 'students' | 'assignments' | 'report' | 'records';
@@ -50,6 +53,8 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
 
   // Record Marks Upload State
   const [recordAssignmentId, setRecordAssignmentId] = useState<string>('');
+  const [recordAssignmentMeta, setRecordAssignmentMeta] = useState<{ execution_weight?: number; viva_weight?: number; journal_weight?: number; max_marks?: number } | null>(null);
+  const [journalMaxMarks, setJournalMaxMarks] = useState<number>(15);
   const [recordStudents, setRecordStudents] = useState<RecordMarkStudent[]>([]);
   const [recordEdits, setRecordEdits] = useState<Record<string, { marks: string; remarks: string }>>({});
   const [isRecordLoading, setIsRecordLoading] = useState<boolean>(false);
@@ -64,6 +69,8 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
     if (!assignId) {
       setRecordStudents([]);
       setRecordEdits({});
+      setRecordAssignmentMeta(null);
+      setJournalMaxMarks(15);
       return;
     }
     setIsRecordLoading(true);
@@ -71,6 +78,9 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
     try {
       const res = await api.getFacultyRecordMarks(assignId);
       const list = res.students || [];
+      const maxJournal = Number(res.journalMaxMarks ?? res.assignment?.journal_weight ?? 15);
+      setJournalMaxMarks(maxJournal);
+      setRecordAssignmentMeta(res.assignment || null);
       setRecordStudents(list);
       const nextEdits: Record<string, { marks: string; remarks: string }> = {};
       for (const s of list) {
@@ -81,7 +91,7 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
       }
       setRecordEdits(nextEdits);
     } catch (err: any) {
-      setRecordFeedback({ type: 'error', text: err.message || 'Failed to load student record marks.' });
+      setRecordFeedback({ type: 'error', text: err.message || 'Failed to load lab journal marks.' });
     } finally {
       setIsRecordLoading(false);
     }
@@ -124,8 +134,8 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
     if (!recordAssignmentId) return;
     const edit = recordEdits[usn];
     const numMarks = Number(edit?.marks);
-    if (!edit || edit.marks.trim() === '' || !Number.isFinite(numMarks) || numMarks < 0 || numMarks > 20) {
-      setRecordFeedback({ type: 'error', text: `Enter valid record marks between 0 and 20 for ${usn}.` });
+    if (!edit || edit.marks.trim() === '' || !Number.isFinite(numMarks) || numMarks < 0 || numMarks > journalMaxMarks) {
+      setRecordFeedback({ type: 'error', text: `Enter valid lab journal marks between 0 and ${journalMaxMarks} for ${usn}.` });
       return;
     }
 
@@ -143,7 +153,7 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
       const data = await api.getFacultyPerformanceOverview();
       setOverviewData(data);
     } catch (err: any) {
-      setRecordFeedback({ type: 'error', text: err.message || 'Failed to save record marks.' });
+      setRecordFeedback({ type: 'error', text: err.message || 'Failed to save lab journal marks.' });
     } finally {
       setIsRecordSaving(false);
     }
@@ -156,8 +166,8 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
       const edit = recordEdits[s.usn];
       if (!edit || edit.marks.trim() === '') continue;
       const numMarks = Number(edit.marks);
-      if (!Number.isFinite(numMarks) || numMarks < 0 || numMarks > 20) {
-        setRecordFeedback({ type: 'error', text: `Invalid record marks for ${s.usn}. Marks must be between 0 and 20.` });
+      if (!Number.isFinite(numMarks) || numMarks < 0 || numMarks > journalMaxMarks) {
+        setRecordFeedback({ type: 'error', text: `Invalid lab journal marks for ${s.usn}. Marks must be between 0 and ${journalMaxMarks}.` });
         return;
       }
       entries.push({
@@ -168,7 +178,7 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
     }
 
     if (entries.length === 0) {
-      setRecordFeedback({ type: 'error', text: 'Enter at least one student mark (0–20) before saving.' });
+      setRecordFeedback({ type: 'error', text: `Enter at least one student mark (0–${journalMaxMarks}) before saving.` });
       return;
     }
 
@@ -184,7 +194,7 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
       const data = await api.getFacultyPerformanceOverview();
       setOverviewData(data);
     } catch (err: any) {
-      setRecordFeedback({ type: 'error', text: err.message || 'Failed to save record marks.' });
+      setRecordFeedback({ type: 'error', text: err.message || 'Failed to save lab journal marks.' });
     } finally {
       setIsRecordSaving(false);
     }
@@ -204,7 +214,7 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
       if (parts[0].toLowerCase() === 'usn') continue; // Skip CSV header
       const usn = parts[0].toUpperCase();
       const marksVal = Number(parts[1]);
-      if (!usn || !Number.isFinite(marksVal) || marksVal < 0 || marksVal > 20) continue;
+      if (!usn || !Number.isFinite(marksVal) || marksVal < 0 || marksVal > journalMaxMarks) continue;
       entries.push({
         studentUsn: usn,
         marks: marksVal,
@@ -215,7 +225,7 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
     if (entries.length === 0) {
       setRecordFeedback({
         type: 'error',
-        text: 'No valid CSV rows found. Format each line as: USN,Marks,Optional Remarks (Marks 0–20).'
+        text: `No valid CSV rows found. Format each line as: USN,Marks,Optional Remarks (Marks 0–${journalMaxMarks}).`
       });
       return;
     }
@@ -240,9 +250,75 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
     }
   };
 
-  const handleCsvFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleDownloadJournalTemplate = () => {
+    if (!recordAssignmentId || recordStudents.length === 0) return;
+    const selectedLab = assignmentsList.find((a: any) => a.id === recordAssignmentId);
+    const label = selectedLab ? `Lab${selectedLab.labNumber}_${selectedLab.title}` : 'Lab_Journal';
+    downloadJournalMarksTemplateXlsx(label, journalMaxMarks, recordStudents);
+    setRecordFeedback({
+      type: 'success',
+      text: `Downloaded Excel template for ${recordStudents.length} allocated students. Edit marks in Excel and upload the .xlsx file back here.`
+    });
+  };
+
+  const handleCsvFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith('.xlsx') || lower.endsWith('.xls') || lower.endsWith('.ods')) {
+      try {
+        const rows = await parseExcelFileToRows(file);
+        if (rows.length === 0) {
+          setRecordFeedback({ type: 'error', text: `No rows found in "${file.name}".` });
+          return;
+        }
+        const headerNormalized = rows[0].map((c) => c.toLowerCase().replace(/[^a-z0-9]+/g, '_'));
+        const hasHeader = headerNormalized.some((h) => h === 'usn' || h.includes('usn'));
+        const usnCol = hasHeader
+          ? Math.max(0, headerNormalized.findIndex((h) => h.includes('usn')))
+          : 0;
+        const marksCol = hasHeader
+          ? headerNormalized.findIndex((h) => h.includes('mark') || h.includes('journal') || h.includes('score'))
+          : 1;
+        const remarksCol = hasHeader
+          ? headerNormalized.findIndex((h) => h.includes('remark') || h.includes('note'))
+          : 2;
+
+        const effectiveMarksCol = marksCol >= 0 ? marksCol : 1;
+        const startRow = hasHeader ? 1 : 0;
+        const formattedLines: string[] = [];
+
+        for (let i = startRow; i < rows.length; i++) {
+          const r = rows[i];
+          const usn = String(r[usnCol] ?? '').trim().toUpperCase();
+          const marks = String(r[effectiveMarksCol] ?? '').trim();
+          const remarks = remarksCol >= 0 ? String(r[remarksCol] ?? '').trim() : '';
+          if (usn && marks !== '') {
+            formattedLines.push(remarks ? `${usn},${marks},${remarks}` : `${usn},${marks}`);
+          }
+        }
+
+        if (formattedLines.length === 0) {
+          setRecordFeedback({
+            type: 'error',
+            text: `No valid student marks rows found in "${file.name}". Fill marks (0-${journalMaxMarks}) in the Journal Marks column.`
+          });
+          return;
+        }
+
+        setCsvBulkText(formattedLines.join('\n'));
+        setRecordFeedback({
+          type: 'success',
+          text: `Loaded ${formattedLines.length} student rows from ${file.name}. Click "Upload Marks" to save.`
+        });
+      } catch {
+        setRecordFeedback({ type: 'error', text: `Failed to parse Excel file "${file.name}".` });
+      }
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -250,7 +326,6 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
       }
     };
     reader.readAsText(file);
-    e.target.value = '';
   };
 
   const loadStudentReport = async (usn: string) => {
@@ -346,7 +421,7 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
             }`}
           >
             <Upload className="w-3.5 h-3.5" />
-            <span>Upload Record Marks (20)</span>
+            <span>Upload Lab Journal Marks</span>
           </button>
 
           <button
@@ -415,10 +490,10 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                     <th className="py-3 px-4">Student Name</th>
                     <th className="py-3 px-4">USN</th>
                     <th className="py-3 px-4">Branch & Sem</th>
-                    <th className="py-3 px-4">Slot (20)</th>
-                    <th className="py-3 px-4">Record (20)</th>
-                    <th className="py-3 px-4">Conduction (40)</th>
-                    <th className="py-3 px-4">Quiz (20)</th>
+                    <th className="py-3 px-4">Hands-on Exec (60-70%)</th>
+                    <th className="py-3 px-4">Viva / Quiz (15-20%)</th>
+                    <th className="py-3 px-4">Lab Journal (10-15%)</th>
+                    <th className="py-3 px-4">Allocated Basis</th>
                     <th className="py-3 px-4">Runs / Penalty</th>
                     <th className="py-3 px-4">Active / Idle</th>
                     <th className="py-3 px-4">Final Marks</th>
@@ -435,7 +510,11 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                       </td>
                     </tr>
                   ) : (
-                    filteredStudents.map((st: any) => (
+                    filteredStudents.map((st: any) => {
+                      const execWeight = st.executionWeight ?? 65;
+                      const vivaWeight = st.vivaWeight ?? 20;
+                      const journalWeight = st.journalWeight ?? 15;
+                      return (
                       <tr key={st.usn} className="hover:bg-slate-800/40 transition">
                         <td className="py-3 px-4 font-semibold text-white">
                           {st.name}
@@ -446,26 +525,52 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                         <td className="py-3 px-4 text-slate-400">
                           {st.branch} • Sem {st.semester}
                         </td>
-                        <td className="py-3 px-4 font-mono font-semibold text-blue-300">
-                          {st.slotAttendanceMarks ?? 0} <span className="text-[10px] text-slate-500 font-normal">/ 20</span>
-                        </td>
-                        <td className="py-3 px-4 font-mono font-semibold text-emerald-300">
-                          {st.recordMarks ?? 0} <span className="text-[10px] text-slate-500 font-normal">/ 20</span>
-                        </td>
                         <td className="py-3 px-4 font-mono font-semibold">
                           <span className={(st.copyPasteViolations || 0) > 0 ? 'text-rose-400' : 'text-purple-300'}>
                             {st.conductionMarks ?? 0}
                           </span>{' '}
-                          <span className="text-[10px] text-slate-500 font-normal">/ 40</span>
+                          <span className="text-[10px] text-slate-500 font-normal">/ {execWeight}%</span>
+                          {(() => {
+                            const evalsList = Array.isArray(st.evaluations) ? st.evaluations : [];
+                            const wrongCount = evalsList.filter((e: any) => e.code_verdict === 'Wrong').length;
+                            const correctCount = evalsList.filter((e: any) => e.code_verdict === 'Correct').length;
+                            if (wrongCount > 0) {
+                              return (
+                                <span className="block text-[9px] text-rose-400 font-sans font-bold">
+                                  {wrongCount} Wrong Code
+                                </span>
+                              );
+                            }
+                            if (correctCount > 0) {
+                              return (
+                                <span className="block text-[9px] text-emerald-400 font-sans font-semibold">
+                                  Code Verified
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
                         </td>
                         <td className="py-3 px-4 font-mono font-semibold text-amber-300">
-                          {st.quizMarks ?? 0} <span className="text-[10px] text-slate-500 font-normal">/ 20</span>
+                          {st.hasAllocatedViva ? (
+                            <>
+                              {st.quizMarks ?? 0} <span className="text-[10px] text-slate-500 font-normal">/ {vivaWeight}%</span>
+                            </>
+                          ) : (
+                            <span className="text-[11px] text-slate-500 font-normal">Not Alloc.</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 font-mono font-semibold text-emerald-300">
+                          {st.recordMarks ?? 0} <span className="text-[10px] text-slate-500 font-normal">/ {journalWeight}%</span>
+                        </td>
+                        <td className="py-3 px-4 font-mono text-[11px] text-cyan-300">
+                          {st.allocatedEarnedMarks ?? 0} <span className="text-slate-500">/ {st.allocatedTotalMarks ?? 0}</span>
                         </td>
                         <td className="py-3 px-4 font-mono text-[11px]">
                           <span className="text-slate-200">{st.totalExecutions} Runs</span>
                           {(st.copyPasteViolations || 0) > 0 ? (
                             <span className="block text-[10px] text-rose-400 font-bold">
-                              Copy/Paste (-40)
+                              Copy/Paste (-{execWeight})
                             </span>
                           ) : st.executionPenaltyMarksDeducted > 0 ? (
                             <span className="block text-[10px] text-rose-400 font-bold">
@@ -495,7 +600,8 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                           </button>
                         </td>
                       </tr>
-                    ))
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -568,7 +674,7 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                     Lab {activeAssignment.labNumber}: {activeAssignment.title}
                   </h3>
                   <span className="text-[11px] text-slate-400">
-                    {activeAssignment.subject} • Due: {activeAssignment.dueDate} • Max Marks: {activeAssignment.maxMarks}
+                    {activeAssignment.subject} • Due: {activeAssignment.dueDate} • Max Marks: {activeAssignment.maxMarks} • Split: {activeAssignment.executionWeight ?? 65}% / {activeAssignment.vivaWeight ?? 20}% / {activeAssignment.journalWeight ?? 15}%
                   </span>
                 </div>
                 <span className="text-xs text-slate-400 font-mono">
@@ -605,8 +711,8 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                         <td className="py-3 px-4 font-mono font-bold text-blue-400">
                           {st.student_usn}
                         </td>
-                        <td className="py-3 px-4">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                        <td className="py-3 px-4 space-y-1">
+                          <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
                             st.submission_status === 'Submitted' || st.submission_status === 'Evaluated'
                               ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                               : st.total_executions > 0
@@ -615,6 +721,25 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                           }`}>
                             {st.submission_status || (st.total_executions > 0 ? 'In Progress' : 'Pending')}
                           </span>
+                          {(() => {
+                            const verdict = st.code_verdict || st.submission_verdict;
+                            const reason = st.code_validation_reason || st.submission_validation_reason || '';
+                            if (!verdict || verdict === 'Pending') return null;
+                            return (
+                              <span
+                                title={reason}
+                                className={`block w-fit px-1.5 py-0.2 rounded text-[9px] font-bold uppercase tracking-wider ${
+                                  verdict === 'Correct'
+                                    ? 'bg-emerald-950/70 text-emerald-300 border border-emerald-500/30'
+                                    : verdict === 'Partial'
+                                    ? 'bg-amber-950/70 text-amber-300 border border-amber-500/30'
+                                    : 'bg-rose-950/70 text-rose-300 border border-rose-500/40'
+                                }`}
+                              >
+                                {verdict === 'Wrong' ? 'Wrong Code (0)' : verdict}
+                              </span>
+                            );
+                          })()}
                         </td>
                         <td className="py-3 px-4 font-mono">
                           <span className="font-semibold text-white">{st.total_executions || 0} Runs</span>
@@ -627,7 +752,7 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                         <td className="py-3 px-4 font-mono font-bold">
                           {(st.copy_paste_penalty || 0) > 0 ? (
                             <span className="text-rose-300 bg-rose-500/15 px-2 py-0.5 rounded border border-rose-500/30 text-[10px]">
-                              -40 (Copy/Paste)
+                              -{st.execution_weight ?? activeAssignment.executionWeight ?? 65} (Copy/Paste)
                             </span>
                           ) : (st.execution_penalty || 0) > 0 ? (
                             <span className="text-rose-400">-{st.execution_penalty} Marks</span>
@@ -676,7 +801,7 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
       )}
 
       {/* ========================================================================= */}
-      {/* SECTION D: FACULTY RECORD MARKS UPLOAD (0 - 20 MARKS)                    */}
+      {/* SECTION D: FACULTY LAB JOURNAL MARKS UPLOAD (10 - 15% WEIGHT)             */}
       {/* ========================================================================= */}
       {activeSubTab === 'records' && (
         <div className="space-y-4">
@@ -685,10 +810,10 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
               <div>
                 <h3 className="text-sm font-bold text-white flex items-center gap-2">
                   <BookOpen className="w-4 h-4 text-emerald-400" />
-                  Upload Lab Record Marks (Out of 20)
+                  Upload Lab Journal Marks (Out of {journalMaxMarks})
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Award or bulk-upload 0–20 Record Marks per student. Updates the 100-Mark total (Slot 20 + Record 20 + Conduction 40 + Quiz 20) immediately.
+                  Award or bulk-upload 0–{journalMaxMarks} Lab Journal marks per student. Updates the weighted score (Hands-on Exec {recordAssignmentMeta?.execution_weight ?? 65}% + Viva/Quiz {recordAssignmentMeta?.viva_weight ?? 20}% + Lab Journal {journalMaxMarks}%) immediately.
                 </p>
               </div>
 
@@ -716,7 +841,7 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                   className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold shadow-md shadow-emerald-600/25 transition cursor-pointer"
                 >
                   <Save className="w-3.5 h-3.5" />
-                  <span>{isRecordSaving ? 'Saving...' : 'Save All Record Marks'}</span>
+                  <span>{isRecordSaving ? 'Saving...' : 'Save All Journal Marks'}</span>
                 </button>
               </div>
             </div>
@@ -732,22 +857,39 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
               </div>
             )}
 
-            {/* Quick CSV Bulk Upload Section */}
+            {/* Quick Excel / CSV Bulk Upload Section */}
             <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-4 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                    <Upload className="w-3.5 h-3.5 text-blue-400" />
-                    Bulk CSV Upload (USN, Marks out of 20, Remarks)
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+                    Bulk Excel / CSV Upload (USN, Marks out of {journalMaxMarks}, Remarks)
                   </span>
                   <span className="text-[11px] text-slate-500 block">
-                    Paste CSV lines or upload a .csv file (e.g., <code className="text-slate-300 font-mono">1MS24IS001,18,Neat diagrams</code>)
+                    Download the Excel template (.xlsx), fill marks in Excel/Sheets, and upload it back, or paste lines directly (e.g., <code className="text-slate-300 font-mono">1MS24IS001,{Math.max(1, journalMaxMarks - 2)},Neat lab journal</code>).
                   </span>
                 </div>
-                <label className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer border border-slate-700 transition">
-                  Choose CSV File
-                  <input type="file" accept=".csv,.txt" onChange={handleCsvFileSelect} className="hidden" />
-                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDownloadJournalTemplate}
+                    disabled={!recordAssignmentId || recordStudents.length === 0}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 disabled:opacity-40 text-emerald-300 text-xs font-semibold cursor-pointer border border-emerald-500/40 transition"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download Excel Template (.xlsx)</span>
+                  </button>
+                  <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer border border-slate-700 transition">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Choose Excel / CSV File</span>
+                    <input
+                      type="file"
+                      accept=".xlsx,.xls,.csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
+                      onChange={handleCsvFileSelect}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
               </div>
 
               <div className="flex flex-col sm:flex-row gap-2">
@@ -755,7 +897,7 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                   rows={2}
                   value={csvBulkText}
                   onChange={(e) => setCsvBulkText(e.target.value)}
-                  placeholder="1MS24IS001, 18, Complete lab record&#10;1MS24IS002, 20, Excellent"
+                  placeholder={`1MS24IS001, ${Math.max(1, journalMaxMarks - 2)}, Complete lab journal\n1MS24IS002, ${journalMaxMarks}, Excellent`}
                   className="flex-1 bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                 />
                 <button
@@ -764,17 +906,17 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                   disabled={isRecordSaving || !csvBulkText.trim() || !recordAssignmentId}
                   className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-bold transition cursor-pointer shrink-0 self-end sm:self-stretch"
                 >
-                  Upload CSV Marks
+                  Upload Marks
                 </button>
               </div>
             </div>
           </div>
 
-          {/* Per-Student Inline Record Marks Table */}
+          {/* Per-Student Inline Lab Journal Marks Table */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
             {isRecordLoading ? (
               <div className="p-12 text-center text-slate-400 text-xs">
-                Loading allocated students and record marks...
+                Loading allocated students and lab journal marks...
               </div>
             ) : !recordAssignmentId || recordStudents.length === 0 ? (
               <div className="p-12 text-center text-slate-500 text-xs">
@@ -787,10 +929,9 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                     <tr>
                       <th className="py-3 px-4">USN</th>
                       <th className="py-3 px-4">Student Name</th>
-                      <th className="py-3 px-4">Slot (20)</th>
-                      <th className="py-3 px-4">Conduction (40)</th>
-                      <th className="py-3 px-4">Quiz (20)</th>
-                      <th className="py-3 px-4">Record Marks (0–20) *</th>
+                      <th className="py-3 px-4">Hands-on Exec ({recordAssignmentMeta?.execution_weight ?? 65}%)</th>
+                      <th className="py-3 px-4">Viva / Quiz ({recordAssignmentMeta?.viva_weight ?? 20}%)</th>
+                      <th className="py-3 px-4">Lab Journal (0–{journalMaxMarks}) *</th>
                       <th className="py-3 px-4">Remarks</th>
                       <th className="py-3 px-4">Final (/100)</th>
                       <th className="py-3 px-4 text-right">Action</th>
@@ -799,6 +940,7 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                   <tbody className="divide-y divide-slate-800/80">
                     {recordStudents.map((st) => {
                       const edit = recordEdits[st.usn] || { marks: '', remarks: '' };
+                      const execWeight = st.executionWeight ?? recordAssignmentMeta?.execution_weight ?? 65;
                       return (
                         <tr key={st.usn} className="hover:bg-slate-800/40 transition">
                           <td className="py-3 px-4 font-mono font-bold text-blue-400">{st.usn}</td>
@@ -808,23 +950,36 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                               {st.branch} Sem {st.semester} • Batch {st.batch}
                             </span>
                           </td>
-                          <td className="py-3 px-4 font-mono text-blue-300 font-semibold">{st.slotAttendanceMarks}</td>
-                          <td className="py-3 px-4 font-mono">
+                          <td className="py-3 px-4 font-mono" title={st.codeValidationReason || ''}>
                             <span className={st.copyPastePenalty > 0 ? 'text-rose-400 font-bold' : 'text-purple-300 font-semibold'}>
                               {st.conductionMarks}
                             </span>
+                            <span className="text-[10px] text-slate-500"> / {execWeight}%</span>
                             {st.copyPastePenalty > 0 && (
-                              <span className="block text-[9px] text-rose-400">Copy/Paste -40</span>
+                              <span className="block text-[9px] text-rose-400">Copy/Paste -{execWeight}</span>
+                            )}
+                            {st.codeVerdict && st.codeVerdict !== 'Pending' && (
+                              <span className={`block text-[9px] font-sans font-bold ${
+                                st.codeVerdict === 'Correct'
+                                  ? 'text-emerald-400'
+                                  : st.codeVerdict === 'Partial'
+                                  ? 'text-amber-400'
+                                  : 'text-rose-400'
+                              }`}>
+                                {st.codeVerdict === 'Wrong' ? 'Wrong Code' : st.codeVerdict}
+                              </span>
                             )}
                           </td>
-                          <td className="py-3 px-4 font-mono text-amber-300 font-semibold">{st.quizMarks}</td>
+                          <td className="py-3 px-4 font-mono text-amber-300 font-semibold">
+                            {st.hasAllocatedViva ? `${st.quizMarks} / ${st.vivaWeight ?? 20}%` : <span className="text-slate-500 font-normal">Not Alloc.</span>}
+                          </td>
                           <td className="py-3 px-4">
                             <input
                               type="number"
                               min={0}
-                              max={20}
+                              max={journalMaxMarks}
                               step={0.5}
-                              placeholder="0–20"
+                              placeholder={`0–${journalMaxMarks}`}
                               value={edit.marks}
                               onChange={(e) =>
                                 setRecordEdits((prev) => ({
@@ -851,6 +1006,11 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                           </td>
                           <td className="py-3 px-4 font-mono font-bold text-purple-300 text-sm">
                             {st.finalScore}
+                            {st.allocatedTotalMarks !== undefined && (
+                              <span className="block text-[10px] text-cyan-300 font-normal">
+                                {st.allocatedEarnedMarks ?? 0}/{st.allocatedTotalMarks} alloc
+                              </span>
+                            )}
                           </td>
                           <td className="py-3 px-4 text-right">
                             <button
@@ -932,7 +1092,7 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center text-xs text-slate-500 space-y-2">
               <User className="w-8 h-8 mx-auto text-slate-600" />
               <p className="text-slate-300 font-semibold">Search for a student by USN</p>
-              <p>Enter a registered student&apos;s USN above to view their 100-mark performance breakdown, paste audit log, and execution history.</p>
+              <p>Enter a registered student&apos;s USN above to view their weighted performance breakdown, paste audit log, and execution history.</p>
             </div>
           )}
 
@@ -999,7 +1159,7 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                 <div className="px-5 py-3.5 border-b border-slate-800 bg-slate-950/60 flex items-center justify-between">
                   <h4 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
                     <Sparkles className="w-4 h-4 text-purple-400" />
-                    100-Mark Model Detailed Assignment Breakdown
+                    Weighted Lab &amp; Viva Detailed Assignment Breakdown
                   </h4>
                   <span className="text-xs text-slate-400 font-mono">
                     {reportData.assignmentEvaluations?.length || 0} Records
@@ -1012,18 +1172,22 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                       <tr>
                         <th className="py-3 px-3">Lab #</th>
                         <th className="py-3 px-3">Assignment Title</th>
-                        <th className="py-3 px-3">Slot Attendance (20)</th>
-                        <th className="py-3 px-3">Record Marks (20)</th>
-                        <th className="py-3 px-3">Conduction (40)</th>
-                        <th className="py-3 px-3">Quiz Marks (20)</th>
+                        <th className="py-3 px-3">Hands-on Exec</th>
+                        <th className="py-3 px-3">Viva / Quiz</th>
+                        <th className="py-3 px-3">Lab Journal</th>
+                        <th className="py-3 px-3">Allocated Basis</th>
                         <th className="py-3 px-3">Executions</th>
                         <th className="py-3 px-3">Deductions</th>
-                        <th className="py-3 px-3">Final Marks</th>
+                        <th className="py-3 px-3">Final (/100)</th>
                         <th className="py-3 px-3">Faculty Feedback</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/80 font-mono text-[11px]">
-                      {reportData.assignmentEvaluations?.map((ev: any) => (
+                      {reportData.assignmentEvaluations?.map((ev: any) => {
+                        const execWeight = ev.execution_weight ?? 65;
+                        const vivaWeight = ev.viva_weight ?? 20;
+                        const journalWeight = ev.journal_weight ?? 15;
+                        return (
                         <tr key={ev.id} className="hover:bg-slate-800/40 transition">
                           <td className="py-3 px-3 font-bold text-blue-400">
                             Lab {ev.lab_number}
@@ -1031,14 +1195,39 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                           <td className="py-3 px-3 font-sans font-semibold text-white max-w-xs truncate">
                             {ev.title}
                           </td>
-                          <td className="py-3 px-3 text-blue-300">{ev.slot_attendance_marks ?? 0}</td>
-                          <td className="py-3 px-3 text-emerald-300">{ev.record_marks ?? 0}</td>
-                          <td className="py-3 px-3 text-purple-300">{ev.conduction_marks ?? 0}</td>
-                          <td className="py-3 px-3 text-amber-300">{ev.quiz_marks ?? 0}</td>
+                          <td className="py-3 px-3 text-purple-300" title={ev.code_validation_reason || ''}>
+                            {ev.conduction_marks ?? 0} <span className="text-[10px] text-slate-500">/ {execWeight}%</span>
+                            {ev.code_verdict && ev.code_verdict !== 'Pending' && (
+                              <span className={`block text-[9px] font-sans font-bold ${
+                                ev.code_verdict === 'Correct'
+                                  ? 'text-emerald-400'
+                                  : ev.code_verdict === 'Partial'
+                                  ? 'text-amber-400'
+                                  : 'text-rose-400'
+                              }`}>
+                                {ev.code_verdict === 'Wrong' ? 'Wrong Code' : ev.code_verdict}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-amber-300">
+                            {ev.has_allocated_viva ? (
+                              <>
+                                {ev.quiz_marks ?? 0} <span className="text-[10px] text-slate-500">/ {vivaWeight}%</span>
+                              </>
+                            ) : (
+                              <span className="text-slate-500">Not Alloc.</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-emerald-300">
+                            {ev.record_marks ?? 0} <span className="text-[10px] text-slate-500">/ {journalWeight}%</span>
+                          </td>
+                          <td className="py-3 px-3 text-cyan-300">
+                            {ev.allocated_earned_marks ?? 0} / {ev.allocated_total_marks ?? ev.max_marks ?? 20}
+                          </td>
                           <td className="py-3 px-3 text-slate-200">{ev.execution_count} Runs</td>
                           <td className="py-3 px-3 text-rose-400 font-bold">
                             {(ev.copy_paste_penalty || 0) > 0
-                              ? '-40 (Copy/Paste)'
+                              ? `-${execWeight} (Copy/Paste)`
                               : ev.execution_penalty > 0
                               ? `-${ev.execution_penalty} (>7 runs)`
                               : '0'}
@@ -1050,7 +1239,8 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
                             {ev.faculty_feedback || '—'}
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1148,6 +1338,20 @@ export const PerformanceAnalysisView: React.FC<PerformanceAnalysisViewProps> = (
             <div className="p-4 overflow-y-auto flex-1 bg-slate-950 font-mono text-xs text-slate-200 whitespace-pre">
               {inspectSubmission.code}
             </div>
+            {(inspectSubmission.code_verdict || inspectSubmission.submission_verdict) && (inspectSubmission.code_verdict || inspectSubmission.submission_verdict) !== 'Pending' && (
+              <div className={`px-4 py-2.5 border-t border-slate-800 text-xs ${
+                (inspectSubmission.code_verdict || inspectSubmission.submission_verdict) === 'Correct'
+                  ? 'bg-emerald-950/35 text-emerald-200'
+                  : (inspectSubmission.code_verdict || inspectSubmission.submission_verdict) === 'Partial'
+                  ? 'bg-amber-950/35 text-amber-200'
+                  : 'bg-rose-950/45 text-rose-200'
+              }`}>
+                <strong className="uppercase tracking-wider mr-2">
+                  Auto Check: {inspectSubmission.code_verdict || inspectSubmission.submission_verdict}
+                </strong>
+                <span>{inspectSubmission.code_validation_reason || inspectSubmission.submission_validation_reason || ''}</span>
+              </div>
+            )}
             {inspectSubmission.execution_result && (
               <div className="p-3 border-t border-slate-800 bg-slate-900 text-xs font-mono text-slate-300">
                 <span className="text-slate-400 block text-[10px]">Execution Result:</span>

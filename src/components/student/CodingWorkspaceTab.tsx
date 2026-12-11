@@ -25,12 +25,13 @@ import {
   Calendar,
   Lock
 } from 'lucide-react';
-import { Assignment, ProgrammingLanguage, ALL_LANGUAGES, ExecutionResponse } from '../../types.ts';
+import { Assignment, ProgrammingLanguage, ALL_LANGUAGES, ExecutionResponse, WorkspaceLockStatus } from '../../types.ts';
 import { api } from '../../services/api.ts';
-import { evaluateAssignmentWorkWindow } from '../../utils/schedule.ts';
+import { evaluateScheduledLockRules } from '../../utils/schedule.ts';
 
 interface CodingWorkspaceTabProps {
   currentAssignment: Assignment | null;
+  workspaceLock?: WorkspaceLockStatus | null;
   onClearAssignment?: () => void;
   onSubmissionSuccess?: () => void;
 }
@@ -271,6 +272,7 @@ ORDER BY gpa DESC;
 
 export const CodingWorkspaceTab: React.FC<CodingWorkspaceTabProps> = ({
   currentAssignment,
+  workspaceLock,
   onClearAssignment,
   onSubmissionSuccess
 }) => {
@@ -311,12 +313,28 @@ export const CodingWorkspaceTab: React.FC<CodingWorkspaceTabProps> = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 15_000);
+    const timer = setInterval(() => setNowMs(Date.now()), 5_000);
     return () => clearInterval(timer);
   }, []);
 
-  const workWindow = currentAssignment ? evaluateAssignmentWorkWindow(currentAssignment, nowMs) : null;
-  const isWorkTimeOpen = workWindow ? workWindow.isOpen : true;
+  const scheduledLock = currentAssignment
+    ? evaluateScheduledLockRules(currentAssignment.scheduled_locks, nowMs)
+    : workspaceLock
+    ? evaluateScheduledLockRules(workspaceLock.scheduledLocks, nowMs)
+    : null;
+  const isAbsentStudent = currentAssignment
+    ? currentAssignment.attendance_status === 'Absent'
+    : workspaceLock?.attendanceStatus === 'Absent';
+  const isTeacherLocked = Boolean(
+    isAbsentStudent &&
+      (currentAssignment ? currentAssignment.is_student_lab_locked : workspaceLock?.isLocked)
+  );
+  const isWorkTimeOpen = !isTeacherLocked;
+  const lockMessage = isTeacherLocked
+    ? (scheduledLock?.isLocked ? scheduledLock.reason : null) ||
+      (currentAssignment ? currentAssignment.lock_reason : workspaceLock?.reason) ||
+      'You are marked Absent and lab access is locked by your faculty for this scheduled session.'
+    : '';
 
   useEffect(() => {
     activeAssignmentIdRef.current = currentAssignment?.id;
@@ -344,6 +362,7 @@ export const CodingWorkspaceTab: React.FC<CodingWorkspaceTabProps> = ({
         setIsLanguageSelected(false);
       }
 
+      setStdin(currentAssignment.sample_input || '');
       // Query passive execution stats (Never deducts marks on view)
       api.getAssignmentExecutionStats(currentAssignment.id)
         .then(stats => {
@@ -357,13 +376,14 @@ export const CodingWorkspaceTab: React.FC<CodingWorkspaceTabProps> = ({
         .catch(() => {});
     } else {
       setCode(getProblemTemplate(language));
+      setStdin('');
       setIsLanguageSelected(true);
       setAssignmentExecutions(0);
       setRemainingFree(7);
       setExecutionPenalty(0);
       setCopyPasteDetected(false);
     }
-  }, [currentAssignment]);
+  }, [currentAssignment?.id]);
 
   // When language is changed
   const handleSelectLanguage = (newLang: ProgrammingLanguage) => {
@@ -404,7 +424,7 @@ export const CodingWorkspaceTab: React.FC<CodingWorkspaceTabProps> = ({
       setCopyPasteDetected(true);
       setStatusMessage({
         type: 'error',
-        text: `Copy/Paste (${actionType === 'copy' ? 'Ctrl+C' : 'Ctrl+V'}) detected! All 40 Conduction Marks have been reduced to 0 for this assignment.`
+        text: `Copy/Paste (${actionType === 'copy' ? 'Ctrl+C' : 'Ctrl+V'}) detected! All Hands-on Execution marks have been reduced to 0 for this assignment.`
       });
     } else {
       setStatusMessage({
@@ -515,8 +535,9 @@ export const CodingWorkspaceTab: React.FC<CodingWorkspaceTabProps> = ({
         executionResult: executionResult?.output || 'Code submitted by student'
       });
 
+      const validationVerdict = res.validation?.verdict;
       setStatusMessage({
-        type: 'success',
+        type: validationVerdict === 'Wrong' ? 'error' : validationVerdict === 'Partial' ? 'info' : 'success',
         text: res.message || 'Solution submitted successfully! Status: Pending Faculty Evaluation.'
       });
 
@@ -733,10 +754,16 @@ export const CodingWorkspaceTab: React.FC<CodingWorkspaceTabProps> = ({
           </div>
 
           {/* Action Button: Proceed to Editor */}
-          {!isWorkTimeOpen && workWindow && (
-            <div className="p-3.5 rounded-xl bg-amber-950/40 border border-amber-500/40 text-amber-200 text-xs flex items-center gap-2.5">
-              <Lock className="w-4 h-4 text-amber-400 shrink-0" />
-              <span>{workWindow.message}</span>
+          {!isWorkTimeOpen && lockMessage && (
+            <div
+              className={`p-3.5 rounded-xl border text-xs flex items-center gap-2.5 ${
+                isTeacherLocked
+                  ? 'bg-rose-950/50 border-rose-500/40 text-rose-200'
+                  : 'bg-amber-950/40 border-amber-500/40 text-amber-200'
+              }`}
+            >
+              <Lock className={`w-4 h-4 shrink-0 ${isTeacherLocked ? 'text-rose-400' : 'text-amber-400'}`} />
+              <span>{lockMessage}</span>
             </div>
           )}
 
@@ -753,7 +780,7 @@ export const CodingWorkspaceTab: React.FC<CodingWorkspaceTabProps> = ({
               {!isWorkTimeOpen ? (
                 <>
                   <Lock className="w-4 h-4" />
-                  <span>Coding Disabled Outside Slot</span>
+                  <span>Locked by Faculty</span>
                 </>
               ) : (
                 <>
@@ -826,9 +853,26 @@ export const CodingWorkspaceTab: React.FC<CodingWorkspaceTabProps> = ({
               {currentAssignment.instructions && (
                 <div className="text-[11px] text-slate-300 leading-relaxed font-sans whitespace-pre-wrap bg-slate-950/50 p-3 rounded-xl border border-slate-800/60">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 block mb-1">
-                    Instructions & Expected Output:
+                    Instructions & Guidelines:
                   </span>
                   {currentAssignment.instructions}
+                </div>
+              )}
+
+              {(currentAssignment.sample_input || currentAssignment.expected_output) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px] font-mono">
+                  {currentAssignment.sample_input && (
+                    <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800/70 text-slate-300 whitespace-pre-wrap">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-400 block mb-0.5">Sample Input:</span>
+                      {currentAssignment.sample_input}
+                    </div>
+                  )}
+                  {currentAssignment.expected_output && (
+                    <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800/70 text-emerald-300 whitespace-pre-wrap">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400 block mb-0.5">Expected Output:</span>
+                      {currentAssignment.expected_output}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -897,24 +941,26 @@ export const CodingWorkspaceTab: React.FC<CodingWorkspaceTabProps> = ({
           {/* Right: Actions & Automatic Execution Limit Display */}
           <div className="flex items-center gap-2">
             
-            {/* Automatic Execution Counter & Conduction Penalty Display */}
-            {currentAssignment && (
+            {/* Automatic Execution Counter & Hands-on Execution Penalty Display */}
+            {currentAssignment && (() => {
+              const execWeight = currentAssignment.execution_weight ?? 65;
+              return (
               <div className="flex items-center gap-1.5">
                 {copyPasteDetected ? (
                   <div
                     className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-950/80 border border-rose-500/50 text-rose-300 font-mono text-[11px]"
-                    title="Copy/Paste (Ctrl+C or Ctrl+V) detected. Entire 40 conduction marks have been reduced to 0."
+                    title={`Copy/Paste (Ctrl+C or Ctrl+V) detected. Entire ${execWeight}% Hands-on Execution marks have been reduced to 0.`}
                   >
                     <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                     <span>Runs: <strong className="text-white">{assignmentExecutions}</strong></span>
                     <span className="text-rose-200 font-bold bg-rose-500/25 px-1.5 py-0.2 rounded border border-rose-500/40">
-                      Copy/Paste: -40 (0/40)
+                      Copy/Paste: -{execWeight} (0/{execWeight})
                     </span>
                   </div>
                 ) : assignmentExecutions <= 7 ? (
                   <div 
                     className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-950/60 border border-emerald-500/30 text-emerald-300 font-mono text-[11px]"
-                    title="Each assignment allows 7 free code executions. Above 7 runs, 1 mark is deducted per extra run from 40 conduction marks."
+                    title={`Each assignment allows 7 free code executions. Above 7 runs, 1 mark is deducted per extra run from ${execWeight} Hands-on Execution marks.`}
                   >
                     <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
                     <span>Free Runs:</span>
@@ -925,7 +971,7 @@ export const CodingWorkspaceTab: React.FC<CodingWorkspaceTabProps> = ({
                 ) : (
                   <div 
                     className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-950/60 border border-amber-500/40 text-amber-300 font-mono text-[11px]"
-                    title={`7 free runs exceeded (${assignmentExecutions} runs). Deducting 1 mark per run over 7 = -${executionPenalty} mark(s) from 40 conduction marks.`}
+                    title={`7 free runs exceeded (${assignmentExecutions} runs). Deducting 1 mark per run over 7 = -${executionPenalty} mark(s) from ${execWeight} Hands-on Execution marks.`}
                   >
                     <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                     <span>Runs: <strong className="text-white">{assignmentExecutions}</strong></span>
@@ -935,7 +981,8 @@ export const CodingWorkspaceTab: React.FC<CodingWorkspaceTabProps> = ({
                   </div>
                 )}
               </div>
-            )}
+              );
+            })()}
 
             <button
               onClick={() => setShowStdin(!showStdin)}
@@ -992,11 +1039,11 @@ export const CodingWorkspaceTab: React.FC<CodingWorkspaceTabProps> = ({
           </div>
         </div>
 
-        {/* Outside Work Time Lock Banner */}
-        {currentAssignment && !isWorkTimeOpen && workWindow && (
-          <div className="px-4 py-2.5 text-xs bg-amber-950/60 text-amber-200 border-b border-amber-500/40 flex items-center gap-2 font-medium">
-            <Lock className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>{workWindow.message}</span>
+        {/* Faculty Lock Banner */}
+        {!isWorkTimeOpen && lockMessage && (
+          <div className="px-4 py-2.5 text-xs border-b flex items-center gap-2 font-medium bg-rose-950/70 text-rose-200 border-rose-500/40">
+            <Lock className="w-4 h-4 shrink-0 text-rose-400" />
+            <span>{lockMessage}</span>
           </div>
         )}
 
@@ -1150,6 +1197,40 @@ export const CodingWorkspaceTab: React.FC<CodingWorkspaceTabProps> = ({
 
               {executionResult && (
                 <>
+                  {/* Automated Program Correctness Detection Banner */}
+                  {currentAssignment && executionResult.validation && (
+                    <div className={`p-2.5 rounded-lg border text-[11px] font-sans space-y-1 ${
+                      executionResult.validation.verdict === 'Correct'
+                        ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+                        : executionResult.validation.verdict === 'Partial'
+                        ? 'bg-amber-950/40 border-amber-500/40 text-amber-200'
+                        : 'bg-rose-950/50 border-rose-500/40 text-rose-200'
+                    }`}>
+                      <div className="flex items-center justify-between gap-2 font-bold">
+                        <span className="flex items-center gap-1.5 uppercase tracking-wider text-[10px]">
+                          {executionResult.validation.verdict === 'Correct' ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          ) : (
+                            <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                          )}
+                          <span>
+                            {executionResult.validation.verdict === 'Correct'
+                              ? 'CORRECT — Suitable for Program'
+                              : executionResult.validation.verdict === 'Partial'
+                              ? 'PARTIAL MATCH — Needs Output Check'
+                              : 'WRONG / NOT SUITABLE FOR PROGRAM'}
+                          </span>
+                        </span>
+                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-950/70">
+                          {executionResult.validation.suitabilityScore}% Match
+                        </span>
+                      </div>
+                      <p className="text-[11px] leading-snug opacity-90">
+                        {executionResult.validation.reason}
+                      </p>
+                    </div>
+                  )}
+
                   {/* Compilation / Runtime Errors */}
                   {executionResult.error && (
                     <div className="bg-rose-950/30 border border-rose-500/30 p-2.5 rounded-lg text-rose-300 whitespace-pre-wrap">
@@ -1191,13 +1272,15 @@ export const CodingWorkspaceTab: React.FC<CodingWorkspaceTabProps> = ({
               <div>Language: <span className="font-mono text-blue-300 font-semibold">{language}</span></div>
               <div>Total Executions: <span className="font-mono text-white font-semibold">{assignmentExecutions}</span> (7 free runs)</div>
               <div>
-                Conduction Penalty:{' '}
+                Hands-on Execution Penalty:{' '}
                 <span className="font-mono text-rose-300 font-semibold">
-                  {copyPasteDetected ? '-40 Marks (Copy/Paste detected)' : `-${executionPenalty} Marks`}
+                  {copyPasteDetected
+                    ? `-${currentAssignment?.execution_weight ?? 65} Marks (Copy/Paste detected)`
+                    : `-${executionPenalty} Marks`}
                 </span>
               </div>
               <p className="text-[10px] text-slate-500 pt-1">
-                Your code and conduction metrics will be recorded and evaluated automatically by the faculty system.
+                Your code and hands-on execution metrics will be recorded and evaluated automatically by the faculty system.
               </p>
             </div>
             <div className="flex items-center justify-end gap-3 pt-2">

@@ -8,7 +8,6 @@ import {
   CheckCircle2, 
   AlertCircle, 
   Sparkles,
-  Camera,
   Layers,
   ArrowRight,
   UserPlus,
@@ -17,15 +16,11 @@ import {
   Building2,
   Eye,
   EyeOff,
-  HelpCircle,
-  X,
-  ScanFace,
-  UserCheck
+  X
 } from 'lucide-react';
 import { ALL_BRANCHES, ALL_SEMESTERS, ALL_BATCHES, Branch, User } from '../../types.ts';
-import { api, setStoredToken } from '../../services/api.ts';
+import { api } from '../../services/api.ts';
 import { ForgotPasswordModal } from './ForgotPasswordModal.tsx';
-import { FaceCaptureModal } from './FaceCaptureModal.tsx';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -51,7 +46,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
   const [facultyPassword, setFacultyPassword] = useState('Faculty@123');
   const [showFacultyPassword, setShowFacultyPassword] = useState(false);
 
-  // Student Registration Fields (Full Name, USN, Email, Branch, Semester, Password, Confirm Password)
+  // Student Registration Fields (Full Name, USN, Email, Branch, Semester, Batch, Password, Confirm Password)
   const [regFullName, setRegFullName] = useState('');
   const [regUsn, setRegUsn] = useState('');
   const [regEmail, setRegEmail] = useState('');
@@ -60,10 +55,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
   const [regBatch, setRegBatch] = useState<string>('A');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
-  const [regCapturedVector, setRegCapturedVector] = useState<number[] | null>(null);
-  const [regCapturedPhoto, setRegCapturedPhoto] = useState<string | null>(null);
-  const [regFaceQuality, setRegFaceQuality] = useState<number>(95);
-  const [biometricConsent, setBiometricConsent] = useState<boolean>(true);
 
   // Faculty Registration Fields
   const [facFullName, setFacFullName] = useState('');
@@ -79,12 +70,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [authStatusText, setAuthStatusText] = useState<string>('');
 
-  // Face Authentication Challenge & Modal State
-  const [pendingChallenge, setPendingChallenge] = useState<{ challengeToken: string; usn: string; name: string } | null>(null);
-  const [showFaceModal, setShowFaceModal] = useState<boolean>(false);
-  const [faceModalMode, setFaceModalMode] = useState<'login' | 'register'>('login');
-  const [faceModalError, setFaceModalError] = useState<string | null>(null);
-
   // Forgot Password Modal
   const [showForgotPassword, setShowForgotPassword] = useState<boolean>(false);
 
@@ -94,7 +79,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
   const handlePreloadDemo = (type: 'faculty' | 'devika' | 'kavana' | 'kanika' | 'chaitanya') => {
     setErrorMsg(null);
     setSuccessMsg(null);
-    setPendingChallenge(null);
 
     if (type === 'faculty') {
       setActiveMode('faculty_login');
@@ -114,38 +98,39 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
   };
 
   // -------------------------------------------------------------
-  // Student Login Step 1: Verify USN, Password, Branch, Semester
+  // Student Login: Verify USN, Password, Branch, Semester
   // -------------------------------------------------------------
-  const handleStudentLoginStep1 = async (e: React.FormEvent) => {
+  const handleStudentLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
-    setFaceModalError(null);
     setIsLoading(true);
-    setAuthStatusText('Step 1 & 2: Verifying USN, password, branch, and semester...');
+    setAuthStatusText('Verifying USN, password, branch, and semester...');
 
     const cleanUsn = studentUsn.trim().toUpperCase();
 
     if (!cleanUsn || !studentPassword) {
       setErrorMsg('Please enter both your USN and password.');
       setIsLoading(false);
+      setAuthStatusText('');
       return;
     }
 
     try {
-      const res = await api.studentLoginStep1({
+      const res = await api.studentLogin({
         usn: cleanUsn,
         password: studentPassword,
         branch: studentBranch,
         semester: Number(studentSemester)
       });
 
-      setPendingChallenge(res);
-      // Step 3: Automatically open live camera for mandatory face authentication
-      setFaceModalMode('login');
-      setFaceModalError(null);
-      setShowFaceModal(true);
-      setSuccessMsg('Step 1 & 2 verified! Opening camera for mandatory face authentication...');
+      if (res.token) {
+        setSuccessMsg('Signed in successfully! Opening Student Portal...');
+        setTimeout(() => {
+          onAuthSuccess(res.user);
+          onClose();
+        }, 350);
+      }
     } catch (err: any) {
       setErrorMsg(err.message || 'Credentials or branch/semester verification failed.');
     } finally {
@@ -155,64 +140,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
   };
 
   // -------------------------------------------------------------
-  // Face Authentication Confirmation Handler (Step 4, 5, 6, 7)
-  // -------------------------------------------------------------
-  const handleFaceConfirm = async (
-    faceVector: number[],
-    qualityScore: number,
-    photoUrl: string,
-    livenessData?: { livenessScore: number; challengePassed: boolean; method: string; timestamp: number }
-  ) => {
-    // Case A: First-time Registration Face Capture (stores captured biometric vector for form submission)
-    if (faceModalMode === 'register') {
-      setFaceModalError(null);
-      setErrorMsg(null);
-      setRegCapturedVector(faceVector);
-      setRegCapturedPhoto(photoUrl);
-      setRegFaceQuality(qualityScore);
-      setShowFaceModal(false);
-      setSuccessMsg('Face captured successfully! Click "Complete Student Registration" below to save your account permanently.');
-      return;
-    }
-
-    // Case B: Live Login Face Authentication
-    if (!pendingChallenge?.challengeToken) {
-      setFaceModalError('Face verification session expired. Please sign in again.');
-      return;
-    }
-
-    setIsLoading(true);
-    setFaceModalError(null);
-
-    try {
-      const res = await api.studentLoginStep2({
-        challengeToken: pendingChallenge.challengeToken,
-        usn: studentUsn.trim().toUpperCase(),
-        liveFaceVector: faceVector,
-        livenessData
-      });
-
-      if (res.token) {
-        setSuccessMsg('Face Authentication Successful');
-        setShowFaceModal(false);
-        setTimeout(() => {
-          onAuthSuccess(res.user);
-          onClose();
-        }, 500);
-      }
-    } catch (err: any) {
-      const errorText = (err.message && (err.message.includes('Face Verification Failed') || err.message.includes('not match')))
-        ? 'Face does not match. Please try again.'
-        : (err.message || 'Face does not match. Please try again.');
-      setFaceModalError(errorText);
-      setErrorMsg(errorText);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // -------------------------------------------------------------
-  // Student Registration (Compulsory Face Enrollment)
+  // Student Registration (USN, Password, Branch, Semester, Batch)
   // -------------------------------------------------------------
   const handleStudentRegister = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -237,17 +165,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
       return;
     }
 
-    // Compulsory Face Registration Check
-    if (!regCapturedVector || regCapturedVector.length !== 128) {
-      setErrorMsg('Face registration is compulsory. Please click "Capture Face" to register your face template.');
-      return;
-    }
-
-    if (!biometricConsent) {
-      setErrorMsg('You must provide biometric consent to register your facial template.');
-      return;
-    }
-
     setIsLoading(true);
     try {
       const res = await api.studentRegister({
@@ -258,31 +175,28 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
         email: cleanEmail,
         branch: regBranch,
         semester: regSemester,
-        batch: regBatch,
-        faceVector: regCapturedVector,
-        qualityScore: regFaceQuality
+        batch: regBatch
       });
 
-      // Display "Face Registration Successful"
-      setSuccessMsg(res.message || 'Face Registration Successful');
+      setSuccessMsg(res.message || 'Student account registered successfully. You can now sign in.');
 
       // Prefill login form with newly registered credentials and clear registration form
       const registeredPassword = regPassword;
+      const registeredBranch = regBranch;
+      const registeredSemester = regSemester;
       setRegFullName('');
       setRegUsn('');
       setRegEmail('');
       setRegPassword('');
       setRegConfirmPassword('');
-      setRegCapturedVector(null);
-      setRegCapturedPhoto(null);
 
       setTimeout(() => {
         setActiveMode('student_login');
         setStudentUsn(cleanUsn);
         setStudentPassword(registeredPassword);
-        setStudentBranch(regBranch);
-        setStudentSemester(regSemester);
-      }, 1000);
+        setStudentBranch(registeredBranch);
+        setStudentSemester(registeredSemester);
+      }, 900);
     } catch (err: any) {
       setErrorMsg(err.message || 'Student registration failed.');
     } finally {
@@ -306,23 +220,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
     }
 
     try {
-      const response = await fetch('/api/auth/faculty-login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          identifier: facultyId.trim(),
-          password: facultyPassword
-        })
+      const data = await api.facultyLogin({
+        identifier: facultyId.trim(),
+        password: facultyPassword
       });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Faculty login failed.');
-      }
-
-      if (data.token) {
-        setStoredToken(data.token);
-      }
 
       setSuccessMsg('Faculty authenticated successfully! Opening Faculty Monitoring Dashboard...');
       setTimeout(() => {
@@ -364,25 +265,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
 
     setIsLoading(true);
     try {
-      const response = await fetch('/api/auth/faculty-register', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          fullName: facFullName.trim(),
-          facultyId: cleanFacId,
-          email: cleanEmail,
-          department: facDept,
-          password: facPassword,
-          confirmPassword: facConfirmPassword,
-        }),
+      await api.facultyRegister({
+        fullName: facFullName.trim(),
+        facultyId: cleanFacId,
+        email: cleanEmail,
+        department: facDept,
+        password: facPassword,
+        confirmPassword: facConfirmPassword,
       });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to register faculty account.');
-      }
 
       const registeredFacultyId = cleanFacId;
       const registeredPassword = facPassword;
@@ -413,14 +303,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
           <div className="px-6 py-4 border-b border-slate-800 bg-slate-950/60 flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-cyan-500 flex items-center justify-center text-white shadow-md shadow-blue-500/20">
-                <ScanFace className="w-5 h-5" />
+                <ShieldCheck className="w-5 h-5" />
               </div>
               <div>
                 <h2 className="text-base font-bold text-white tracking-wide">
                   SmartLab Security Gateway
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Mandatory Face Biometrics & Role-Based Access Control
+                  Role-Based Access Control &amp; Credential Verification
                 </p>
               </div>
             </div>
@@ -531,14 +421,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
             )}
 
             {/* ------------------------------------------------------------- */}
-            {/* 1. STUDENT LOGIN TAB (Requirement 2) */}
+            {/* 1. STUDENT LOGIN TAB */}
             {/* ------------------------------------------------------------- */}
             {activeMode === 'student_login' && (
-              <form onSubmit={handleStudentLoginStep1} className="space-y-4">
+              <form onSubmit={handleStudentLogin} className="space-y-4">
                 <div className="bg-blue-950/20 border border-blue-500/20 rounded-xl p-3 text-xs text-blue-300 flex items-center gap-2">
-                  <ScanFace className="w-4 h-4 text-blue-400 shrink-0" />
+                  <LogIn className="w-4 h-4 text-blue-400 shrink-0" />
                   <span>
-                    <strong>Mandatory Face Authentication:</strong> Enter your USN, password, branch, and semester. Then position your face in the live camera for biometric matching.
+                    <strong>Student Portal Sign In:</strong> Enter your registered USN, password, branch, and semester to access your laboratory workspace.
                   </span>
                 </div>
 
@@ -639,8 +529,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                   disabled={isLoading}
                   className="w-full mt-2 flex items-center justify-center gap-2 py-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold text-xs tracking-wider transition cursor-pointer shadow-lg shadow-blue-600/30"
                 >
-                  <ScanFace className="w-4 h-4" />
-                  <span>Continue</span>
+                  <LogIn className="w-4 h-4" />
+                  <span>Sign In to Student Portal</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
 
@@ -656,21 +546,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                     }}
                     className="text-blue-400 hover:text-blue-300 font-semibold cursor-pointer"
                   >
-                    Enroll New Student & Face
+                    Register New Student
                   </button>
                 </div>
               </form>
             )}
 
             {/* ------------------------------------------------------------- */}
-            {/* 2. STUDENT REGISTRATION TAB (Requirement 1) */}
+            {/* 2. STUDENT REGISTRATION TAB */}
             {/* ------------------------------------------------------------- */}
             {activeMode === 'student_register' && (
               <form onSubmit={handleStudentRegister} className="space-y-3.5">
                 <div className="bg-blue-950/20 border border-blue-500/20 rounded-xl p-3 text-xs text-blue-300 flex items-center gap-2">
-                  <Camera className="w-4 h-4 text-blue-400 shrink-0" />
+                  <UserPlus className="w-4 h-4 text-blue-400 shrink-0" />
                   <span>
-                    <strong>First-Time Registration:</strong> All fields are required and live face biometric enrollment is strictly compulsory.
+                    <strong>First-Time Registration:</strong> Fill in your details, USN, branch, semester, batch, and password to create your student account.
                   </span>
                 </div>
 
@@ -830,82 +720,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
                   </div>
                 </div>
 
-                {/* Face Registration / Face Enrollment Section */}
-                <div className="p-3.5 bg-slate-950 border border-slate-800 rounded-xl space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-xs font-bold text-white flex items-center gap-1.5">
-                        <ScanFace className="w-4 h-4 text-blue-400" />
-                        Face Registration / Face Enrollment
-                      </span>
-                      <p className="text-[11px] text-slate-400 mt-0.5">
-                        Live camera face capture is required to link a permanent 128-D biometric template to your USN.
-                      </p>
-                    </div>
-                    {regCapturedVector ? (
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3" />
-                        Face Enrolled
-                      </span>
-                    ) : (
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                        Required
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    {regCapturedPhoto && (
-                      <div className="w-12 h-12 rounded-lg overflow-hidden border border-emerald-500/50 shrink-0">
-                        <img src={regCapturedPhoto} alt="Captured Face" className="w-full h-full object-cover scale-x-[-1]" />
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const cleanUsn = regUsn.trim().toUpperCase();
-                        if (!regFullName.trim() || !cleanUsn || !regPassword) {
-                          setErrorMsg('Please enter Full Name, USN, and Password before capturing your face.');
-                          return;
-                        }
-                        if (regPassword !== regConfirmPassword) {
-                          setErrorMsg('Passwords do not match.');
-                          return;
-                        }
-                        setErrorMsg(null);
-                        setFaceModalMode('register');
-                        setFaceModalError(null);
-                        setShowFaceModal(true);
-                      }}
-                      className={`flex-1 py-2.5 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition ${
-                        regCapturedVector 
-                          ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700' 
-                          : 'bg-blue-600 hover:bg-blue-500 text-white shadow-md shadow-blue-600/30'
-                      }`}
-                    >
-                      <Camera className="w-4 h-4" />
-                      <span>{regCapturedVector ? 'Retake Photo' : 'Capture Face'}</span>
-                    </button>
-                  </div>
-
-                  {/* Explicit Biometric Consent */}
-                  <label className="flex items-start gap-2 pt-1 text-[11px] text-slate-400 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={biometricConsent}
-                      onChange={(e) => setBiometricConsent(e.target.checked)}
-                      className="mt-0.5 rounded bg-slate-900 border-slate-700 text-blue-600 focus:ring-0"
-                    />
-                    <span>
-                      I provide explicit consent for SmartLab to capture and store an encrypted 128-dimensional mathematical biometric face vector associated with my USN for identity verification.
-                    </span>
-                  </label>
-                </div>
-
                 {/* Complete Registration Button */}
                 <button
                   type="submit"
-                  disabled={isLoading || !regCapturedVector || !biometricConsent}
+                  disabled={isLoading}
                   className="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold text-xs tracking-wider transition cursor-pointer shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-2"
                 >
                   <UserPlus className="w-4 h-4" />
@@ -1151,22 +969,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthSuc
 
         </div>
       </div>
-
-      {/* Mandatory Live Face Capture Modal */}
-      {showFaceModal && (
-        <FaceCaptureModal
-          mode={faceModalMode}
-          usn={faceModalMode === 'login' ? (pendingChallenge?.usn || studentUsn.trim().toUpperCase()) : regUsn.trim().toUpperCase()}
-          studentName={faceModalMode === 'login' ? pendingChallenge?.name : regFullName.trim()}
-          isVerifying={isLoading}
-          onConfirm={handleFaceConfirm}
-          onCancel={() => {
-            setShowFaceModal(false);
-            setFaceModalError(null);
-          }}
-          errorMessage={faceModalError}
-        />
-      )}
 
       {/* Forgot Password Modal */}
       {showForgotPassword && (

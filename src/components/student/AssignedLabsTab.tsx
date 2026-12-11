@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Assignment } from '../../types.ts';
-import { evaluateAssignmentWorkWindow } from '../../utils/schedule.ts';
+import { evaluateScheduledLockRules } from '../../utils/schedule.ts';
 import { 
   FileCode2, 
   Calendar, 
@@ -30,7 +30,7 @@ export const AssignedLabsTab: React.FC<AssignedLabsTabProps> = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 15_000);
+    const timer = setInterval(() => setNowMs(Date.now()), 5_000);
     return () => clearInterval(timer);
   }, []);
   if (isLoading) {
@@ -110,8 +110,15 @@ export const AssignedLabsTab: React.FC<AssignedLabsTabProps> = ({
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {assignments.map((assignment) => {
-          const workWindow = evaluateAssignmentWorkWindow(assignment, nowMs);
-          const isWorkOpen = workWindow.isOpen;
+          const scheduledLock = evaluateScheduledLockRules(assignment.scheduled_locks, nowMs);
+          const isAbsentStudent = assignment.attendance_status === 'Absent';
+          const isTeacherLocked = Boolean(isAbsentStudent && assignment.is_student_lab_locked);
+          const isWorkOpen = !isTeacherLocked;
+          const lockMessage = isTeacherLocked
+            ? (scheduledLock.isLocked ? scheduledLock.reason : null) ||
+              assignment.lock_reason ||
+              'You are marked Absent and lab access is locked by your faculty for this scheduled session.'
+            : '';
 
           return (
           <div
@@ -208,9 +215,15 @@ export const AssignedLabsTab: React.FC<AssignedLabsTabProps> = ({
                 </div>
               )}
               {!isWorkOpen && (
-                <div className="bg-amber-950/30 border border-amber-500/30 rounded-xl p-3 text-[11px] text-amber-200 flex items-start gap-2">
-                  <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-                  <span>{workWindow.message}</span>
+                <div
+                  className={`rounded-xl p-3 text-[11px] flex items-start gap-2 border ${
+                    isTeacherLocked
+                      ? 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+                      : 'bg-amber-950/30 border-amber-500/30 text-amber-200'
+                  }`}
+                >
+                  <Lock className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${isTeacherLocked ? 'text-rose-400' : 'text-amber-400'}`} />
+                  <span>{lockMessage}</span>
                 </div>
               )}
             </div>
@@ -239,17 +252,11 @@ export const AssignedLabsTab: React.FC<AssignedLabsTabProps> = ({
                 <button
                   type="button"
                   disabled
-                  title={workWindow.message}
+                  title={lockMessage}
                   className="flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 border border-slate-700 text-slate-400 font-bold text-xs cursor-not-allowed opacity-75"
                 >
-                  <Lock className="w-3.5 h-3.5 text-amber-400" />
-                  <span>
-                    {workWindow.reason === 'upcoming'
-                      ? 'Not Open Yet'
-                      : workWindow.reason === 'ended'
-                      ? 'Work Time Ended'
-                      : 'Locked (Outside Slot)'}
-                  </span>
+                  <Lock className="w-3.5 h-3.5 text-rose-400" />
+                  <span>Locked by Faculty</span>
                 </button>
               )}
             </div>

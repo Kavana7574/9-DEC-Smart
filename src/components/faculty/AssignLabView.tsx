@@ -16,7 +16,9 @@ import {
   Layers,
   Sparkles,
   BookOpen,
-  Code
+  Code,
+  Lock,
+  Unlock
 } from 'lucide-react';
 
 const HOURS_24 = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
@@ -39,10 +41,15 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
   const [labNumber, setLabNumber] = useState<number>(1);
   const [problemStatement, setProblemStatement] = useState('');
   const [instructions, setInstructions] = useState('');
+  const [sampleInput, setSampleInput] = useState('');
+  const [expectedOutput, setExpectedOutput] = useState('');
   const [languageMode, setLanguageMode] = useState<'single' | 'multiple'>('multiple');
   const [singleRequiredLang, setSingleRequiredLang] = useState<ProgrammingLanguage>('Java');
   const [permittedLanguages, setPermittedLanguages] = useState<ProgrammingLanguage[]>(['Java', 'Python', 'C', 'C++']);
   const [maxMarks, setMaxMarks] = useState<number>(20);
+  const [executionWeight, setExecutionWeight] = useState<number>(65);
+  const [vivaWeight, setVivaWeight] = useState<number>(20);
+  const [journalWeight, setJournalWeight] = useState<number>(15);
   const [assignedDate, setAssignedDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [dueDate, setDueDate] = useState<string>(new Date(Date.now() + 86400000 * 7).toISOString().split('T')[0]);
   const [branch, setBranch] = useState<Branch>('ISE');
@@ -53,6 +60,8 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
   const [allocationType, setAllocationType] = useState<'all' | 'batch' | 'specific'>('all');
   const [selectedStudents, setSelectedStudents] = useState<string[]>([]);
   const [studentSearch, setStudentSearch] = useState('');
+  const [forAbsence, setForAbsence] = useState<boolean>(false);
+  const [absenceNote, setAbsenceNote] = useState<string>('');
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -122,6 +131,17 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
       return;
     }
 
+    const totalWeight = Number(executionWeight) + Number(vivaWeight) + Number(journalWeight);
+    if (
+      executionWeight < 60 || executionWeight > 70 ||
+      vivaWeight < 15 || vivaWeight > 20 ||
+      journalWeight < 10 || journalWeight > 15 ||
+      totalWeight !== 100
+    ) {
+      setErrorMsg('Marks distribution must stay within ranges (Execution 60–70%, Viva/Quiz 15–20%, Lab Journal 10–15%) and total 100%.');
+      return;
+    }
+
     const finalPermittedLanguages = languageMode === 'single'
       ? [singleRequiredLang]
       : (permittedLanguages.length > 0 ? permittedLanguages : ['Java']);
@@ -138,8 +158,13 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
           labNumber,
           problemStatement,
           instructions,
+          sampleInput,
+          expectedOutput,
           permittedLanguages: finalPermittedLanguages,
           maxMarks,
+          executionWeight,
+          vivaWeight,
+          journalWeight,
           assignedDate,
           dueDate,
           branch,
@@ -160,8 +185,13 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
           labNumber,
           problemStatement,
           instructions,
+          sampleInput,
+          expectedOutput,
           permittedLanguages: finalPermittedLanguages,
           maxMarks,
+          executionWeight,
+          vivaWeight,
+          journalWeight,
           assignedDate,
           dueDate,
           branch,
@@ -172,7 +202,10 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
           slotTimezoneOffset,
           allocationType,
           selectedStudents,
-          status
+          status,
+          forAbsence,
+          absenceDate: assignedDate,
+          absenceNote: absenceNote.trim() || undefined
         });
         setSuccessMsg(`Lab assignment ${status === 'published' ? 'published and assigned' : 'saved as draft'}!`);
       }
@@ -207,6 +240,22 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
     }
   };
 
+  const handleToggleLabLock = async (a: Assignment) => {
+    const nextLocked = !Boolean(a.is_locked);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const res = await api.toggleAssignmentLock(a.id, nextLocked);
+      setAssignments((prev) =>
+        prev.map((item) => (item.id === a.id ? { ...item, is_locked: res.isLocked } : item))
+      );
+      setSuccessMsg(res.message);
+      setTimeout(() => setSuccessMsg(null), 3500);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to update lab lock status.');
+    }
+  };
+
   const handleEdit = (a: Assignment) => {
     setEditingId(a.id);
     setTitle(a.title);
@@ -214,6 +263,8 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
     setLabNumber(a.lab_number);
     setProblemStatement(a.problem_statement);
     setInstructions(a.instructions || '');
+    setSampleInput(a.sample_input || '');
+    setExpectedOutput(a.expected_output || '');
     if (a.permitted_languages && a.permitted_languages.length === 1) {
       setLanguageMode('single');
       setSingleRequiredLang(a.permitted_languages[0]);
@@ -226,6 +277,9 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
       }
     }
     setMaxMarks(a.max_marks);
+    setExecutionWeight(a.execution_weight ?? 65);
+    setVivaWeight(a.viva_weight ?? 20);
+    setJournalWeight(a.journal_weight ?? 15);
     setAssignedDate(a.assigned_date);
     setDueDate(a.due_date);
     setBranch(a.branch);
@@ -259,10 +313,15 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
     setLabNumber(assignments.length + 1);
     setProblemStatement('');
     setInstructions('');
+    setSampleInput('');
+    setExpectedOutput('');
     setLanguageMode('multiple');
     setSingleRequiredLang('Java');
     setPermittedLanguages(['Java', 'Python', 'C', 'C++']);
     setMaxMarks(20);
+    setExecutionWeight(65);
+    setVivaWeight(20);
+    setJournalWeight(15);
     setBranch('ISE');
     setSemester(5);
     setBatch('A');
@@ -270,6 +329,8 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
     setSlotEndTime('23:59');
     setAllocationType('all');
     setSelectedStudents([]);
+    setForAbsence(false);
+    setAbsenceNote('');
   };
 
   const filteredStudents = students.filter(s => 
@@ -334,13 +395,20 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
                   </span>
                   <span className="text-xs font-semibold text-slate-300">{a.subject}</span>
                 </div>
-                <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                  a.status === 'published'
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                    : 'bg-slate-800 text-slate-400 border border-slate-700'
-                }`}>
-                  {a.status}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  {a.is_locked && (
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-rose-500/20 text-rose-300 border border-rose-500/30 flex items-center gap-1">
+                      <Lock className="w-2.5 h-2.5" /> Locked
+                    </span>
+                  )}
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                    a.status === 'published'
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                      : 'bg-slate-800 text-slate-400 border border-slate-700'
+                  }`}>
+                    {a.status}
+                  </span>
+                </div>
               </div>
 
               <div>
@@ -389,6 +457,14 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
                   </span>
                   <span className="text-slate-500 ml-auto">Date: {a.assigned_date}</span>
                 </div>
+
+                <div className="col-span-2 flex flex-wrap items-center gap-1.5 bg-purple-950/30 border border-purple-500/20 px-2.5 py-1.5 rounded-lg">
+                  <Sparkles className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                  <span className="text-slate-300">Weightage:</span>
+                  <span className="text-purple-300 font-mono font-semibold">
+                    Exec {a.execution_weight ?? 65}% • Viva {a.viva_weight ?? 20}% • Journal {a.journal_weight ?? 15}%
+                  </span>
+                </div>
               </div>
 
               {/* Submission Statistics Bar */}
@@ -409,6 +485,19 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
               </span>
 
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleToggleLabLock(a)}
+                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                    a.is_locked
+                      ? 'bg-emerald-600/90 hover:bg-emerald-500 text-white'
+                      : 'bg-rose-600/20 hover:bg-rose-600/40 text-rose-300 border border-rose-500/30'
+                  }`}
+                  title={a.is_locked ? 'Unlock Scheduled Lab' : 'Lock Scheduled Lab'}
+                >
+                  {a.is_locked ? <Unlock className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
+                  <span>{a.is_locked ? 'Unlock' : 'Lock'}</span>
+                </button>
                 <button
                   onClick={() => handleEdit(a)}
                   className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition cursor-pointer"
@@ -494,7 +583,7 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Maximum Marks *</label>
+                  <label className="block font-semibold text-slate-300 mb-1">Allocated Lab Marks *</label>
                   <input
                     type="number"
                     required
@@ -505,6 +594,100 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-blue-500 font-mono"
                   />
                 </div>
+              </div>
+
+              {/* Marks Distribution Weightage (%) */}
+              <div className="space-y-3 p-3.5 bg-slate-950/70 border border-purple-500/30 rounded-xl">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="font-semibold text-slate-200 text-xs flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-purple-400" />
+                    <span>Marks Distribution (%) — Hands-on Execution, Viva/Quiz &amp; Lab Journal *</span>
+                  </label>
+                  <span className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded-md border ${
+                    executionWeight + vivaWeight + journalWeight === 100
+                      ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                      : 'bg-rose-500/10 text-rose-300 border-rose-500/30'
+                  }`}>
+                    Total: {executionWeight + vivaWeight + journalWeight}% / 100%
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="text-slate-400">Recommended Splits:</span>
+                  {[
+                    { label: '65% / 20% / 15% (Balanced)', e: 65, v: 20, j: 15 },
+                    { label: '70% / 15% / 15%', e: 70, v: 15, j: 15 },
+                    { label: '70% / 20% / 10%', e: 70, v: 20, j: 10 }
+                  ].map((preset) => {
+                    const isActive = executionWeight === preset.e && vivaWeight === preset.v && journalWeight === preset.j;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => {
+                          setExecutionWeight(preset.e);
+                          setVivaWeight(preset.v);
+                          setJournalWeight(preset.j);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg border font-mono transition cursor-pointer ${
+                          isActive
+                            ? 'bg-purple-600 border-purple-500 text-white font-bold'
+                            : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-2.5">
+                    <label className="block text-[11px] font-semibold text-purple-300 mb-1">
+                      Hands-on Execution (60–70%)
+                    </label>
+                    <input
+                      type="number"
+                      min={60}
+                      max={70}
+                      value={executionWeight}
+                      onChange={(e) => setExecutionWeight(Number(e.target.value))}
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono font-bold focus:outline-none focus:border-purple-500"
+                    />
+                  </div>
+
+                  <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-2.5">
+                    <label className="block text-[11px] font-semibold text-amber-300 mb-1">
+                      Viva-Voce / Quiz (15–20%)
+                    </label>
+                    <input
+                      type="number"
+                      min={15}
+                      max={20}
+                      value={vivaWeight}
+                      onChange={(e) => setVivaWeight(Number(e.target.value))}
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono font-bold focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+
+                  <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-2.5">
+                    <label className="block text-[11px] font-semibold text-emerald-300 mb-1">
+                      Lab Journal / Record (10–15%)
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      max={15}
+                      value={journalWeight}
+                      onChange={(e) => setJournalWeight(Number(e.target.value))}
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono font-bold focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-slate-400">
+                  Final score scales automatically across what you allocate to Lab ({maxMarks} marks) and Viva/Quiz quizzes for the batch.
+                </p>
               </div>
 
               <div>
@@ -532,6 +715,34 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
                   placeholder="e.g. Use Scanner to read input. Handle edge cases where n <= 1."
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white focus:outline-none focus:border-blue-500 leading-relaxed font-sans"
                 />
+              </div>
+
+              {/* Optional Automated Test Case Input & Expected Output */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-slate-950/70 border border-slate-800 rounded-xl">
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">
+                    Sample Test Input (Optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={sampleInput}
+                    onChange={(e) => setSampleInput(e.target.value)}
+                    placeholder="e.g. 7 (used to verify student code with stdin)"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono text-xs focus:outline-none focus:border-cyan-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">
+                    Expected Output (Optional — Auto-Grader)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={expectedOutput}
+                    onChange={(e) => setExpectedOutput(e.target.value)}
+                    placeholder="e.g. Prime Number (if blank, program suitability rules auto-check code)"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono text-xs focus:outline-none focus:border-cyan-500"
+                  />
+                </div>
               </div>
 
               {/* Permitted Languages Selector */}
@@ -752,7 +963,7 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
                 </div>
 
                 <p className="text-[11px] text-slate-400">
-                  Students who attend and work during this 24-hour slot earn the 20 Slot Attendance marks automatically.
+                  Students can write, compile, and submit code only during this 24-hour laboratory time slot.
                 </p>
               </div>
 
@@ -854,6 +1065,29 @@ export const AssignLabView: React.FC<AssignLabViewProps> = ({ onAssignmentCreate
                         ))
                       )}
                     </div>
+                  </div>
+                )}
+
+                {!editingId && (
+                  <div className="bg-blue-950/20 border border-blue-500/30 rounded-xl p-3 space-y-2 mt-2">
+                    <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-blue-200">
+                      <input
+                        type="checkbox"
+                        checked={forAbsence}
+                        onChange={(e) => setForAbsence(e.target.checked)}
+                        className="accent-blue-500"
+                      />
+                      <span>Assign as Makeup Lab for Absence (Appears in Student&apos;s Absence Labs &amp; Quizzes tab)</span>
+                    </label>
+                    {forAbsence && (
+                      <input
+                        type="text"
+                        value={absenceNote}
+                        onChange={(e) => setAbsenceNote(e.target.value)}
+                        placeholder="Optional note for absent student(s), e.g. Makeup lab for missed session"
+                        className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500"
+                      />
+                    )}
                   </div>
                 )}
               </div>

@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { apiRouter } from './server/api.ts';
 import { checkpointDatabase } from './server/db.ts';
+import { attachRealtimeServer } from './server/realtime.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -11,6 +12,7 @@ const __dirname = path.dirname(__filename);
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
+  attachRealtimeServer(httpServer);
   const PORT = Number(process.env.PORT) || 3000;
 
   // Mount API router
@@ -18,6 +20,9 @@ async function startServer() {
 
   // Serve face-api neural network weight files reliably in dev & production
   app.use('/models', express.static(path.join(__dirname, 'public', 'models'), { maxAge: '7d' }));
+  app.use('/models', (_req, res) => {
+    res.status(404).json({ error: 'Face model asset not found.' });
+  });
 
   let viteInstance: any = null;
   let frontendReady: Promise<void>;

@@ -25,7 +25,6 @@ import {
   ArrowRight,
   Cpu,
   Layers,
-  Fingerprint,
   Lock,
   BookOpen
 } from 'lucide-react';
@@ -167,18 +166,18 @@ export default function App() {
             {/* Hero Section */}
             <div className="text-center space-y-4 max-w-3xl mx-auto pt-4">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20 text-xs font-semibold tracking-wide uppercase">
-                <Fingerprint className="w-3.5 h-3.5" />
-                Device Biometric Face Authentication & RBAC Enforced
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Role-Based Access Control Enforced
               </div>
 
               <h1 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight leading-tight">
                 SMART<span className="text-blue-500">LAB</span>
               </h1>
               <p className="text-sm sm:text-base font-semibold text-slate-300">
-                Unified Multi-Branch Coding Platform & Faculty Monitoring System
+                Unified Multi-Branch Coding Platform &amp; Faculty Monitoring System
               </p>
               <p className="text-xs sm:text-sm text-slate-400 max-w-2xl mx-auto leading-relaxed">
-                Empowering engineering students and faculty with device-native biometric passkeys (Windows Hello Face, Apple Face ID, Android Biometrics), isolated role-based security, sandboxed code execution, and proctoring.
+                Empowering engineering students and faculty with secure credential authentication, isolated role-based access, sandboxed multi-language code execution, and proctoring.
               </p>
 
               {/* Login Portal Trigger Buttons */}
@@ -187,8 +186,8 @@ export default function App() {
                   onClick={() => setIsAuthOpen(true)}
                   className="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs tracking-wider transition cursor-pointer shadow-xl shadow-blue-600/30 flex items-center gap-2"
                 >
-                  <Fingerprint className="w-4 h-4" />
-                  <span>Student Sign In (Biometric Passkey)</span>
+                  <LogIn className="w-4 h-4" />
+                  <span>Student Sign In / Register</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
 
@@ -218,11 +217,11 @@ export default function App() {
                     Student Laboratory Portal
                   </h3>
                   <p className="text-xs text-slate-400 leading-relaxed">
-                    Access your assigned laboratory works, Monaco coding editor, and automatic performance progress with device-native face biometric verification (Windows Hello Face, Apple Face ID).
+                    Access your assigned laboratory works, Monaco coding editor, quizzes, and automatic performance progress using your USN and password.
                   </p>
                 </div>
                 <div className="flex items-center text-xs font-bold text-blue-400 gap-1 pt-2">
-                  <span>Sign In / Enroll Face</span>
+                  <span>Sign In / Register</span>
                   <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition" />
                 </div>
               </div>
@@ -244,7 +243,7 @@ export default function App() {
                   </p>
                 </div>
                 <div className="flex items-center text-xs font-bold text-purple-400 gap-1 pt-2">
-                  <span>Faculty Biometric Sign In</span>
+                  <span>Faculty Sign In</span>
                   <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition" />
                 </div>
               </div>
@@ -270,10 +269,10 @@ export default function App() {
             {/* Architecture Highlights */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
               <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl space-y-2">
-                <Fingerprint className="w-5 h-5 text-emerald-400" />
-                <h4 className="text-sm font-bold text-white">Device WebAuthn Passkeys</h4>
+                <ShieldCheck className="w-5 h-5 text-emerald-400" />
+                <h4 className="text-sm font-bold text-white">Credential &amp; Session Security</h4>
                 <p className="text-slate-400 leading-relaxed">
-                  Cryptographically secure platform authentication using Windows Hello Face, Apple Face ID, or Android Biometrics without storing raw biometric images.
+                  Salted password hashing and database-backed session tokens protect every student and faculty login without requiring camera or face capture.
                 </p>
               </div>
 

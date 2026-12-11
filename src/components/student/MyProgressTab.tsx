@@ -136,43 +136,38 @@ export const MyProgressTab: React.FC = () => {
 
       </div>
 
-      {/* 100-Mark Model & Execution Limit Transparency Banner */}
+      {/* Weighted Lab & Viva Evaluation Breakdown & Execution Rules */}
       <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-            100-Mark Lab Evaluation Breakdown &amp; Execution Rules
+            Weighted Lab &amp; Viva Evaluation Breakdown &amp; Execution Rules
           </h3>
           <span className="text-[10px] text-purple-300 font-mono bg-purple-950/60 border border-purple-500/30 px-2 py-0.5 rounded">
-            Slot (20) + Record (20) + Conduction (40) + Quiz (20) = 100
+            Hands-on Execution (60–70%) + Viva/Quiz (15–20%) + Lab Journal (10–15%) = 100%
           </span>
         </div>
         
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-[11px]">
-          <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
-            <span className="text-slate-400 block text-[10px]">1. Lab Slot Attendance</span>
-            <strong className="text-blue-300 font-mono text-sm">20 Marks</strong>
-            <span className="text-[10px] text-slate-500 block mt-0.5">Awarded when attending lab during your slot</span>
-          </div>
-          <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
-            <span className="text-slate-400 block text-[10px]">2. Lab Record Marks</span>
-            <strong className="text-emerald-300 font-mono text-sm">20 Marks</strong>
-            <span className="text-[10px] text-slate-500 block mt-0.5">Uploaded directly by faculty (0–20)</span>
-          </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
           <div className="bg-slate-950 p-3 rounded-xl border border-purple-500/30">
-            <span className="text-slate-400 block text-[10px]">3. Lab Conduction</span>
-            <strong className="text-purple-300 font-mono text-sm">40 Marks</strong>
-            <span className="text-[10px] text-slate-400 block mt-0.5">7 free runs • &gt;7 runs: -1 mark/run • Ctrl+C/Ctrl+V: -40 marks</span>
+            <span className="text-slate-400 block text-[10px]">1. Hands-on Execution</span>
+            <strong className="text-purple-300 font-mono text-sm">60–70%</strong>
+            <span className="text-[10px] text-slate-400 block mt-0.5">7 free runs • &gt;7 runs: -1 mark/run • Ctrl+C/Ctrl+V: entire execution marks deducted</span>
           </div>
           <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
-            <span className="text-slate-400 block text-[10px]">4. Quiz Assessment</span>
-            <strong className="text-amber-300 font-mono text-sm">20 Marks</strong>
-            <span className="text-[10px] text-slate-500 block mt-0.5">Scaled from assigned quiz scores</span>
+            <span className="text-slate-400 block text-[10px]">2. Viva-Voce / Quiz</span>
+            <strong className="text-amber-300 font-mono text-sm">15–20%</strong>
+            <span className="text-[10px] text-slate-500 block mt-0.5">Scaled from viva/quizzes allocated to your batch</span>
+          </div>
+          <div className="bg-slate-950 p-3 rounded-xl border border-slate-800">
+            <span className="text-slate-400 block text-[10px]">3. Lab Journal (Record)</span>
+            <strong className="text-emerald-300 font-mono text-sm">10–15%</strong>
+            <span className="text-[10px] text-slate-500 block mt-0.5">Uploaded directly by faculty for your lab journal</span>
           </div>
         </div>
 
         <p className="text-[11px] text-slate-400 leading-relaxed">
-          <strong>Conduction Rules:</strong> Up to <strong>7 code executions</strong> are free without deduction. Every execution beyond 7 deducts <strong>1 mark</strong> from the 40 Conduction Marks. Using <strong>Copy/Paste (Ctrl+C or Ctrl+V)</strong> in the code editor immediately deducts all <strong>40 Conduction Marks</strong>.
+          <strong>Execution &amp; Allocation Scaling:</strong> Up to <strong>7 code executions</strong> are free. Every execution beyond 7 deducts <strong>1 mark</strong> from Hands-on Execution, and <strong>Copy/Paste (Ctrl+C or Ctrl+V)</strong> immediately deducts the entire <strong>Hands-on Execution</strong> marks. Scores automatically scale to the marks your faculty allocated to Lab and Viva/Quiz.
         </p>
       </div>
 
@@ -212,6 +207,7 @@ export const MyProgressTab: React.FC = () => {
                   const isExpanded = expandedId === item.assignmentId;
                   const finalScore = item.evaluation?.finalScore ?? 0;
                   const penalty = item.executionPenalty;
+                  const execWeight = item.evaluation?.executionWeight ?? 65;
 
                   return (
                     <React.Fragment key={item.assignmentId}>
@@ -223,8 +219,8 @@ export const MyProgressTab: React.FC = () => {
                           <span className="font-semibold text-white block">{item.title}</span>
                           <span className="text-[10px] text-slate-400 font-mono">{item.subject} • Due: {item.dueDate}</span>
                         </td>
-                        <td className="py-3.5 px-4">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                        <td className="py-3.5 px-4 space-y-1">
+                          <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
                             item.status === 'Submitted'
                               ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                               : item.status === 'In Progress'
@@ -233,6 +229,21 @@ export const MyProgressTab: React.FC = () => {
                           }`}>
                             {item.status}
                           </span>
+                          {(() => {
+                            const verdict = item.evaluation?.codeVerdict || item.submission?.codeVerdict;
+                            if (!verdict || verdict === 'Pending') return null;
+                            return (
+                              <span className={`block w-fit px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                                verdict === 'Correct'
+                                  ? 'bg-emerald-950/70 text-emerald-300 border border-emerald-500/30'
+                                  : verdict === 'Partial'
+                                  ? 'bg-amber-950/70 text-amber-300 border border-amber-500/30'
+                                  : 'bg-rose-950/70 text-rose-300 border border-rose-500/40'
+                              }`}>
+                                {verdict === 'Correct' ? 'Code: Correct' : verdict === 'Partial' ? 'Code: Partial' : 'Code: Wrong (0 Marks)'}
+                              </span>
+                            );
+                          })()}
                         </td>
                         <td className="py-3.5 px-4 font-mono">
                           <span className="text-white font-semibold">{item.totalExecutions}</span>
@@ -243,7 +254,7 @@ export const MyProgressTab: React.FC = () => {
                         <td className="py-3.5 px-4 font-mono font-bold space-y-1">
                           {item.evaluation?.copyPasteDetected && (
                             <span className="block w-fit text-rose-300 bg-rose-500/15 px-2 py-0.5 rounded border border-rose-500/40 text-[10px]">
-                              -40 (Copy/Paste)
+                              -{execWeight} (Copy/Paste)
                             </span>
                           )}
                           {penalty > 0 ? (
@@ -259,6 +270,11 @@ export const MyProgressTab: React.FC = () => {
                             {finalScore}
                           </span>
                           <span className="text-[10px] text-slate-400 font-normal"> / 100</span>
+                          {item.evaluation?.allocatedTotalMarks !== undefined && (
+                            <span className="block text-[10px] text-slate-400 font-normal">
+                              {item.evaluation.allocatedEarnedMarks ?? 0} / {item.evaluation.allocatedTotalMarks} allocated
+                            </span>
+                          )}
                         </td>
                         <td className="py-3.5 px-4 max-w-xs">
                           {item.submission?.marksObtained !== null && item.submission?.marksObtained !== undefined ? (
@@ -289,73 +305,104 @@ export const MyProgressTab: React.FC = () => {
                         </td>
                       </tr>
 
-                      {/* Expandable 100-Mark Breakdown Row */}
-                      {isExpanded && item.evaluation && (
-                        <tr className="bg-slate-950/80">
-                          <td colSpan={8} className="p-4 border-t border-b border-slate-800">
-                            <div className="space-y-3">
-                              <div className="text-xs font-bold text-white uppercase tracking-wider flex items-center justify-between">
-                                <span>100-Mark Evaluation Breakdown for Lab {item.labNumber}</span>
-                                <span className="font-mono text-purple-400">
-                                  Final Score: {item.evaluation.finalScore} / 100
-                                </span>
-                              </div>
+                      {/* Expandable Weighted Breakdown Row */}
+                      {isExpanded && item.evaluation && (() => {
+                        const vivaWeight = item.evaluation.vivaWeight ?? 20;
+                        const journalWeight = item.evaluation.journalWeight ?? 15;
+                        const hasViva = Boolean(item.evaluation.hasAllocatedViva);
+                        const labAllocated = item.evaluation.labAllocatedMarks ?? item.maxMarks;
+                        const vivaAllocated = item.evaluation.vivaAllocatedMarks ?? 0;
+                        const totalAllocated = item.evaluation.allocatedTotalMarks ?? labAllocated;
+                        const earnedAllocated = item.evaluation.allocatedEarnedMarks ?? 0;
 
-                              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 text-xs">
-                                <div className="bg-slate-900 p-2.5 rounded-xl border border-slate-800">
-                                  <span className="text-slate-400 text-[10px] block">1. Slot Attendance</span>
-                                  <span className="text-sm font-bold text-blue-400 font-mono">
-                                    {item.evaluation.slotAttendanceMarks} <span className="text-[10px] font-normal text-slate-400">/ 20</span>
+                        return (
+                          <tr className="bg-slate-950/80">
+                            <td colSpan={8} className="p-4 border-t border-b border-slate-800">
+                              <div className="space-y-3">
+                                <div className="text-xs font-bold text-white uppercase tracking-wider flex flex-wrap items-center justify-between gap-2">
+                                  <span>Weighted Evaluation Breakdown for Lab {item.labNumber} ({execWeight}% / {vivaWeight}% / {journalWeight}%)</span>
+                                  <span className="font-mono text-purple-400">
+                                    Final Score: {item.evaluation.finalScore} / 100 ({earnedAllocated} / {totalAllocated} Allocated)
                                   </span>
                                 </div>
 
-                                <div className="bg-slate-900 p-2.5 rounded-xl border border-slate-800">
-                                  <span className="text-slate-400 text-[10px] block">2. Record Marks (Faculty)</span>
-                                  <span className="text-sm font-bold text-emerald-400 font-mono">
-                                    {item.evaluation.recordMarks} <span className="text-[10px] font-normal text-slate-400">/ 20</span>
-                                  </span>
+                                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                                  <div className={`bg-slate-900 p-2.5 rounded-xl border ${item.evaluation.copyPasteDetected ? 'border-rose-500/40' : 'border-purple-500/30'}`}>
+                                    <span className="text-slate-400 text-[10px] block">1. Hands-on Execution</span>
+                                    <span className={`text-sm font-bold font-mono ${item.evaluation.copyPasteDetected ? 'text-rose-400' : 'text-purple-400'}`}>
+                                      {item.evaluation.conductionMarks} <span className="text-[10px] font-normal text-slate-400">/ {execWeight}%</span>
+                                    </span>
+                                  </div>
+
+                                  <div className="bg-slate-900 p-2.5 rounded-xl border border-slate-800">
+                                    <span className="text-slate-400 text-[10px] block">2. Viva-Voce / Quiz</span>
+                                    {hasViva ? (
+                                      <span className="text-sm font-bold text-amber-400 font-mono">
+                                        {item.evaluation.quizMarks} <span className="text-[10px] font-normal text-slate-400">/ {vivaWeight}%</span>
+                                      </span>
+                                    ) : (
+                                      <span className="text-xs font-semibold text-slate-400 font-mono block mt-0.5">
+                                        Not Allocated (0 / {vivaWeight}%)
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="bg-slate-900 p-2.5 rounded-xl border border-slate-800">
+                                    <span className="text-slate-400 text-[10px] block">3. Lab Journal (Faculty)</span>
+                                    <span className="text-sm font-bold text-emerald-400 font-mono">
+                                      {item.evaluation.recordMarks} <span className="text-[10px] font-normal text-slate-400">/ {journalWeight}%</span>
+                                    </span>
+                                  </div>
+
+                                  <div className="bg-slate-900 p-2.5 rounded-xl border border-rose-500/30">
+                                    <span className="text-rose-400 text-[10px] block">Deductions Applied</span>
+                                    <span className="text-sm font-bold text-rose-400 font-mono">
+                                      {item.evaluation.copyPasteDetected
+                                        ? `-${execWeight} (Copy/Paste)`
+                                        : item.evaluation.executionPenalty > 0
+                                        ? `-${item.evaluation.executionPenalty} (>7 Runs)`
+                                        : '0'}
+                                    </span>
+                                  </div>
                                 </div>
 
-                                <div className={`bg-slate-900 p-2.5 rounded-xl border ${item.evaluation.copyPasteDetected ? 'border-rose-500/40' : 'border-purple-500/30'}`}>
-                                  <span className="text-slate-400 text-[10px] block">3. Lab Conduction</span>
-                                  <span className={`text-sm font-bold font-mono ${item.evaluation.copyPasteDetected ? 'text-rose-400' : 'text-purple-400'}`}>
-                                    {item.evaluation.conductionMarks} <span className="text-[10px] font-normal text-slate-400">/ 40</span>
+                                <div className="text-[11px] text-slate-400 font-mono bg-slate-900/50 p-2 rounded-lg border border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                                  <span>
+                                    Exec ({item.evaluation.conductionMarks}/{execWeight}) + {hasViva ? `Viva (${item.evaluation.quizMarks}/${vivaWeight}) + ` : ''}Journal ({item.evaluation.recordMarks}/{journalWeight}) = {item.evaluation.finalScore} / 100
                                   </span>
+                                  <span className="text-cyan-300">
+                                    Allocated Basis: Lab ({labAllocated}) + Viva ({vivaAllocated}) = {earnedAllocated} / {totalAllocated}
+                                  </span>
+                                  {item.evaluation.copyPasteDetected && (
+                                    <span className="text-rose-400 font-semibold">
+                                      Copy/Paste (Ctrl+C / Ctrl+V) penalty active
+                                    </span>
+                                  )}
                                 </div>
 
-                                <div className="bg-slate-900 p-2.5 rounded-xl border border-slate-800">
-                                  <span className="text-slate-400 text-[10px] block">4. Quiz Marks</span>
-                                  <span className="text-sm font-bold text-amber-400 font-mono">
-                                    {item.evaluation.quizMarks} <span className="text-[10px] font-normal text-slate-400">/ 20</span>
-                                  </span>
-                                </div>
-
-                                <div className="bg-slate-900 p-2.5 rounded-xl border border-rose-500/30">
-                                  <span className="text-rose-400 text-[10px] block">Deductions Applied</span>
-                                  <span className="text-sm font-bold text-rose-400 font-mono">
-                                    {item.evaluation.copyPasteDetected
-                                      ? '-40 (Copy/Paste)'
-                                      : item.evaluation.executionPenalty > 0
-                                      ? `-${item.evaluation.executionPenalty} (>7 Runs)`
-                                      : '0'}
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div className="text-[11px] text-slate-400 font-mono bg-slate-900/50 p-2 rounded-lg border border-slate-800 flex flex-wrap items-center justify-between gap-2">
-                                <span>
-                                  Slot ({item.evaluation.slotAttendanceMarks}) + Record ({item.evaluation.recordMarks}) + Conduction ({item.evaluation.conductionMarks}) + Quiz ({item.evaluation.quizMarks}) = Final Score: {item.evaluation.finalScore} / 100
-                                </span>
-                                {item.evaluation.copyPasteDetected && (
-                                  <span className="text-rose-400 font-semibold">
-                                    Copy/Paste (Ctrl+C / Ctrl+V) penalty active
-                                  </span>
+                                {item.evaluation.codeVerdict && item.evaluation.codeVerdict !== 'Pending' && (
+                                  <div className={`text-[11px] p-2.5 rounded-lg border flex flex-wrap items-center justify-between gap-2 ${
+                                    item.evaluation.codeVerdict === 'Correct'
+                                      ? 'bg-emerald-950/30 border-emerald-500/30 text-emerald-200'
+                                      : item.evaluation.codeVerdict === 'Partial'
+                                      ? 'bg-amber-950/30 border-amber-500/30 text-amber-200'
+                                      : 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+                                  }`}>
+                                    <div>
+                                      <strong className="uppercase tracking-wider mr-2">
+                                        Code Check: {item.evaluation.codeVerdict} ({item.evaluation.suitabilityScore ?? 0}%)
+                                      </strong>
+                                      <span>
+                                        {item.evaluation.codeValidationReason || item.submission?.validationReason || ''}
+                                      </span>
+                                    </div>
+                                  </div>
                                 )}
                               </div>
-                            </div>
-                          </td>
-                        </tr>
-                      )}
+                            </td>
+                          </tr>
+                        );
+                      })()}
                     </React.Fragment>
                   );
                 })}

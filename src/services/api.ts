@@ -1,4 +1,4 @@
-import { User, Assignment, Submission, Quiz, QuizAttempt, LiveStudentStatus, PasteEvent, ActivitySession, ExecutionResponse, ScoreExportResponse, RecordMarksResponse } from '../types.ts';
+import { User, Assignment, Submission, Quiz, QuizAttempt, LiveStudentStatus, PasteEvent, ActivitySession, ExecutionResponse, ScoreExportResponse, RecordMarksResponse, LabAbsenceRequest, LabAbsenceOptionsResponse, AppNotification, AttendanceRosterResponse, LabLockSchedule, WorkspaceLockStatus, AbsenceAssignedWorkItem, FacultyAbsenceAssignmentItem, FacultyAbsenceCatalogResponse } from '../types.ts';
 
 const TOKEN_KEY = 'smartlab_auth_token';
 
@@ -14,19 +14,50 @@ export function clearStoredToken() {
   localStorage.removeItem(TOKEN_KEY);
 }
 
+const PUBLIC_AUTH_PATHS = [
+  '/api/auth/student-register',
+  '/api/auth/faculty-register',
+  '/api/auth/student-login',
+  '/api/auth/faculty-login',
+  '/api/auth/password-recovery/',
+];
+
+async function parseResponseSafely(response: Response): Promise<any> {
+  const rawText = await response.text();
+  if (!rawText) {
+    return {};
+  }
+  try {
+    return JSON.parse(rawText);
+  } catch {
+    const trimmed = rawText.trim();
+    const isHtml = trimmed.startsWith('<!') || trimmed.toLowerCase().startsWith('<html');
+    if (isHtml) {
+      throw new Error(
+        response.ok
+          ? 'Server returned an unexpected HTML page instead of JSON. Please refresh and try again.'
+          : `Server returned HTTP ${response.status}. Please ensure the backend service is running and try again.`
+      );
+    }
+    throw new Error(trimmed.slice(0, 200) || `Request failed with status ${response.status}`);
+  }
+}
+
 async function fetchWithAuth(url: string, options: RequestInit = {}) {
   const token = getStoredToken();
   const headers = new Headers(options.headers || {});
-  
-  if (token) {
+  const isPublicAuth = PUBLIC_AUTH_PATHS.some((prefix) => url.startsWith(prefix));
+
+  if (token && !isPublicAuth) {
     headers.set('Authorization', `Bearer ${token}`);
   }
   if (!headers.has('Content-Type') && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
+  headers.set('X-Timezone-Offset', String(new Date().getTimezoneOffset()));
 
   const response = await fetch(url, { ...options, headers, credentials: 'include' });
-  const data = await response.json();
+  const data = await parseResponseSafely(response);
 
   if (!response.ok) {
     const err = new Error(data.error || data.message || `Request failed with status ${response.status}`) as Error & { status?: number };
@@ -48,8 +79,6 @@ export const api = {
     branch: string;
     semester: number;
     batch?: string;
-    faceVector: number[];
-    qualityScore?: number;
   }) {
     return fetchWithAuth('/api/auth/student-register', {
       method: 'POST',
@@ -57,34 +86,15 @@ export const api = {
     });
   },
 
-  async studentLoginStep1(credentials: {
+  async studentLogin(credentials: {
     usn: string;
     password: string;
     branch: string;
     semester: number;
   }) {
-    return fetchWithAuth('/api/auth/student-login-step1', {
+    const data = await fetchWithAuth('/api/auth/student-login', {
       method: 'POST',
       body: JSON.stringify(credentials)
-    });
-  },
-
-  async studentLoginStep2(payload: {
-    challengeToken: string;
-    usn: string;
-    liveFaceVector?: number[] | string;
-    livenessData?: {
-      livenessScore?: number;
-      challengePassed?: boolean;
-      method?: string;
-      motionScore?: number;
-      timestamp?: number;
-    };
-    useSampleBypass?: boolean;
-  }) {
-    const data = await fetchWithAuth('/api/auth/student-login-step2', {
-      method: 'POST',
-      body: JSON.stringify(payload)
     });
     if (data.token) {
       setStoredToken(data.token);
@@ -251,7 +261,7 @@ export const api = {
   },
 
   // Assignments
-  async getAssignments(): Promise<{ assignments: Assignment[] }> {
+  async getAssignments(): Promise<{ assignments: Assignment[]; workspaceLock?: WorkspaceLockStatus }> {
     return fetchWithAuth('/api/assignments');
   },
 
@@ -276,6 +286,13 @@ export const api = {
   async deleteAssignment(id: string) {
     return fetchWithAuth(`/api/assignments/${id}`, {
       method: 'DELETE'
+    });
+  },
+
+  async toggleAssignmentLock(id: string, locked: boolean): Promise<{ success: boolean; assignmentId: string; isLocked: boolean; message: string }> {
+    return fetchWithAuth(`/api/assignments/${encodeURIComponent(id)}/lock`, {
+      method: 'PATCH',
+      body: JSON.stringify({ locked })
     });
   },
 
@@ -331,10 +348,23 @@ export const api = {
     });
   },
 
+  async deleteQuiz(id: string) {
+    return fetchWithAuth(`/api/quizzes/${id}`, {
+      method: 'DELETE'
+    });
+  },
+
   async submitQuiz(id: string, answers: Record<string, string>) {
     return fetchWithAuth(`/api/quizzes/${id}/submit`, {
       method: 'POST',
       body: JSON.stringify({ answers })
+    });
+  },
+
+  async toggleQuizStart(id: string, started: boolean): Promise<{ success: boolean; quizId: string; isStarted: boolean; startedAt: string | null; message: string }> {
+    return fetchWithAuth(`/api/quizzes/${encodeURIComponent(id)}/start`, {
+      method: 'PATCH',
+      body: JSON.stringify({ started })
     });
   },
 
@@ -438,6 +468,230 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload)
     });
+  },
+
+  // Lab Absence Permissions
+  async getLabAbsenceOptions(): Promise<LabAbsenceOptionsResponse> {
+    return fetchWithAuth('/api/lab-absence/options');
+  },
+
+  async createLabAbsenceRequest(payload: {
+    department?: string;
+    subjectId?: string | null;
+    subjectName: string;
+    labSessionDate: string;
+    labStartTime: string;
+    labEndTime: string;
+    reason: string;
+    timezoneOffset?: number;
+    supportingDocument?: { fileName: string; base64Data: string } | null;
+  }): Promise<{ success: boolean; request: LabAbsenceRequest; notifiedFacultyCount: number; message: string }> {
+    return fetchWithAuth('/api/lab-absence', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async getMyLabAbsenceRequests(): Promise<{ requests: LabAbsenceRequest[] }> {
+    return fetchWithAuth('/api/lab-absence/my');
+  },
+
+  async updateLabAbsenceRequest(
+    id: string,
+    payload: {
+      subjectName?: string;
+      labSessionDate?: string;
+      labStartTime?: string;
+      labEndTime?: string;
+      reason?: string;
+      timezoneOffset?: number;
+      removeDocument?: boolean;
+      supportingDocument?: { fileName: string; base64Data: string } | null;
+    }
+  ): Promise<{ success: boolean; request: LabAbsenceRequest }> {
+    return fetchWithAuth(`/api/lab-absence/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async getFacultyLabAbsenceRequests(params?: {
+    department?: string;
+    branch?: string;
+    semester?: string | number;
+    batch?: string;
+    subject?: string;
+    status?: string;
+  }): Promise<{
+    requests: LabAbsenceRequest[];
+    counts: { total: number; pending: number; approved: number; rejected: number };
+    filterOptions: {
+      departments: string[];
+      branches: string[];
+      semesters: number[];
+      batches: string[];
+      subjects: string[];
+    };
+  }> {
+    const searchParams = new URLSearchParams();
+    if (params?.department) searchParams.set('department', params.department);
+    if (params?.branch) searchParams.set('branch', params.branch);
+    if (params?.semester !== undefined) searchParams.set('semester', String(params.semester));
+    if (params?.batch) searchParams.set('batch', params.batch);
+    if (params?.subject) searchParams.set('subject', params.subject);
+    if (params?.status) searchParams.set('status', params.status);
+    const qs = searchParams.toString() ? `?${searchParams.toString()}` : '';
+    return fetchWithAuth(`/api/lab-absence/faculty${qs}`);
+  },
+
+  async decideLabAbsenceRequest(
+    id: string,
+    decision: 'Approved' | 'Rejected',
+    comment?: string
+  ): Promise<{ success: boolean; request: LabAbsenceRequest; message: string }> {
+    return fetchWithAuth(`/api/lab-absence/${encodeURIComponent(id)}/decision`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, comment: comment || '' })
+    });
+  },
+
+  async getLabAbsenceRequestById(id: string): Promise<{ request: LabAbsenceRequest }> {
+    return fetchWithAuth(`/api/lab-absence/${encodeURIComponent(id)}`);
+  },
+
+  async fetchAbsenceDocumentBlob(documentUrl: string): Promise<{ blobUrl: string; contentType: string }> {
+    const token = getStoredToken();
+    const headers = new Headers();
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+    const response = await fetch(documentUrl, { headers, credentials: 'include' });
+    if (!response.ok) {
+      const data = await parseResponseSafely(response).catch(() => ({}));
+      throw new Error(data.error || `Failed to load document (HTTP ${response.status})`);
+    }
+    const blob = await response.blob();
+    const contentType = response.headers.get('Content-Type') || blob.type || 'application/octet-stream';
+    const blobUrl = URL.createObjectURL(blob);
+    return { blobUrl, contentType };
+  },
+
+  // Real-Time Notifications
+  async getNotifications(): Promise<{ notifications: AppNotification[]; unreadCount: number }> {
+    return fetchWithAuth('/api/notifications');
+  },
+
+  async markNotificationRead(id: string): Promise<{ success: boolean; unreadCount: number }> {
+    return fetchWithAuth(`/api/notifications/${encodeURIComponent(id)}/read`, {
+      method: 'PATCH'
+    });
+  },
+
+  async markAllNotificationsRead(): Promise<{ success: boolean; unreadCount: number }> {
+    return fetchWithAuth('/api/notifications/read-all', {
+      method: 'PATCH'
+    });
+  },
+
+  // Attendance & Lab Lock
+  async getAttendanceRoster(params: {
+    branch?: string;
+    semester?: string | number;
+    batch?: string;
+    date?: string;
+    assignmentId?: string;
+  }): Promise<AttendanceRosterResponse> {
+    const searchParams = new URLSearchParams();
+    if (params.branch) searchParams.set('branch', params.branch);
+    if (params.semester !== undefined) searchParams.set('semester', String(params.semester));
+    if (params.batch) searchParams.set('batch', params.batch);
+    if (params.date) searchParams.set('date', params.date);
+    if (params.assignmentId) searchParams.set('assignmentId', params.assignmentId);
+    const qs = searchParams.toString() ? `?${searchParams.toString()}` : '';
+    return fetchWithAuth(`/api/attendance/roster${qs}`);
+  },
+
+  async saveAttendance(payload: {
+    date: string;
+    assignmentId?: string;
+    lockScheduledLab?: boolean;
+    entries: Array<{
+      studentUsn: string;
+      status: 'Present' | 'Absent';
+      labLocked?: boolean;
+      remarks?: string;
+    }>;
+  }): Promise<{ success: boolean; savedCount: number; message: string }> {
+    return fetchWithAuth('/api/attendance/mark', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async createLabLockSchedule(payload: {
+    assignmentId?: string;
+    branch?: string;
+    semester?: string | number;
+    batch?: string;
+    lockDate: string;
+    slotStartTime: string;
+    slotEndTime: string;
+    timezoneOffset?: number;
+    reason?: string;
+  }): Promise<{ success: boolean; schedule: LabLockSchedule; message: string }> {
+    return fetchWithAuth('/api/attendance/lock-schedule', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async deleteLabLockSchedule(id: string): Promise<{ success: boolean; message: string }> {
+    return fetchWithAuth(`/api/attendance/lock-schedule/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
+  },
+
+  // Absence Makeup Labs & Quizzes
+  async getStudentAbsenceAssignedWork(): Promise<{ items: AbsenceAssignedWorkItem[] }> {
+    return fetchWithAuth('/api/lab-absence/assigned-work');
+  },
+
+  async getFacultyAbsenceCatalog(): Promise<FacultyAbsenceCatalogResponse> {
+    return fetchWithAuth('/api/absence-assignments/faculty-catalog');
+  },
+
+  async getFacultyAbsenceAssignments(params?: {
+    studentUsn?: string;
+    absenceRequestId?: string;
+  }): Promise<{ assignments: FacultyAbsenceAssignmentItem[] }> {
+    const searchParams = new URLSearchParams();
+    if (params?.studentUsn) searchParams.set('studentUsn', params.studentUsn);
+    if (params?.absenceRequestId) searchParams.set('absenceRequestId', params.absenceRequestId);
+    const qs = searchParams.toString() ? `?${searchParams.toString()}` : '';
+    return fetchWithAuth(`/api/absence-assignments/faculty${qs}`);
+  },
+
+  async assignAbsenceWork(payload: {
+    studentUsns?: string[];
+    studentUsn?: string;
+    itemType: 'lab' | 'quiz';
+    itemId: string;
+    absenceRequestId?: string | null;
+    attendanceId?: string | null;
+    absenceDate?: string | null;
+    subjectName?: string | null;
+    note?: string | null;
+    startQuizNow?: boolean;
+  }): Promise<{ success: boolean; assignedCount: number; message: string }> {
+    return fetchWithAuth('/api/absence-assignments', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async deleteAbsenceAssignment(id: string): Promise<{ success: boolean; message: string }> {
+    return fetchWithAuth(`/api/absence-assignments/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
   }
 };
-

@@ -7,7 +7,6 @@ import {
   Layers, 
   Mail, 
   ShieldCheck, 
-  ScanFace, 
   CheckCircle2, 
   Clock,
   Sparkles,
@@ -45,8 +44,8 @@ export const MyProfileTab: React.FC<MyProfileTabProps> = ({ user }) => {
         </div>
 
         <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-blue-500/10 border border-blue-500/20 text-xs text-blue-300">
-          <ScanFace className="w-4 h-4 text-blue-400" />
-          <span>Biometric Face Template Linked</span>
+          <ShieldCheck className="w-4 h-4 text-blue-400" />
+          <span>Verified Academic Account</span>
         </div>
       </div>
 
@@ -102,28 +101,28 @@ export const MyProfileTab: React.FC<MyProfileTabProps> = ({ user }) => {
           </div>
         </div>
 
-        {/* Biometrics & Security */}
+        {/* Security Credentials */}
         <div className="p-5 bg-slate-900 border border-slate-800 rounded-2xl space-y-4">
           <h3 className="text-sm font-bold text-white flex items-center gap-2 border-b border-slate-800 pb-2">
             <ShieldCheck className="w-4 h-4 text-emerald-400" />
-            Biometric & Security Credentials
+            Account &amp; Security Credentials
           </h3>
 
           <div className="space-y-3 text-xs">
             <div className="flex items-center justify-between py-1 border-b border-slate-800/60">
               <span className="text-slate-400 flex items-center gap-2">
-                <ScanFace className="w-3.5 h-3.5 text-slate-500" />
-                Face Authentication
+                <ShieldCheck className="w-3.5 h-3.5 text-slate-500" />
+                Authentication Method
               </span>
               <span className="text-emerald-400 font-bold flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Enrolled (128-D)
+                <CheckCircle2 className="w-3.5 h-3.5" /> USN &amp; Password
               </span>
             </div>
 
             <div className="flex items-center justify-between py-1 border-b border-slate-800/60">
               <span className="text-slate-400 flex items-center gap-2">
                 <Lock className="w-3.5 h-3.5 text-slate-500" />
-                Template Encryption
+                Password Protection
               </span>
               <span className="font-mono text-slate-300">PBKDF2 / SHA-512</span>
             </div>

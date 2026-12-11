@@ -1,6 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { Quiz, QuizQuestion, ALL_BRANCHES, ALL_SEMESTERS, ALL_BATCHES, Branch } from '../../types.ts';
 import { api } from '../../services/api.ts';
+import {
+  QUIZ_TEMPLATE_SAMPLE_ROWS,
+  downloadQuizTemplateXlsx,
+  parseExcelFileToRows
+} from '../../utils/excelSpreadsheets.ts';
 import { 
   HelpCircle, 
   Plus, 
@@ -15,8 +20,237 @@ import {
   Eye,
   X,
   Link2,
-  ExternalLink
+  ExternalLink,
+  Calendar,
+  Download,
+  Upload,
+  FileSpreadsheet,
+  Sparkles,
+  FileText,
+  Play,
+  Square
 } from 'lucide-react';
+
+const HOURS_24 = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
+const MINUTES_24 = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
+
+type DraftQuestion = {
+  questionText: string;
+  questionLink?: string;
+  options: string[];
+  correctAnswer: string;
+  marks: number;
+};
+
+
+
+const parseCsvRows = (rawText: string): string[][] => {
+  const clean = rawText.replace(/^\uFEFF/, '');
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (clean[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell.trim());
+      cell = '';
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && clean[i + 1] === '\n') i++;
+      row.push(cell.trim());
+      if (row.some((c) => c.length > 0)) {
+        rows.push(row);
+      }
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+
+  row.push(cell.trim());
+  if (row.some((c) => c.length > 0)) {
+    rows.push(row);
+  }
+  return rows;
+};
+
+const resolveCorrectAnswerOption = (
+  rawAnswer: string,
+  options: [string, string, string, string]
+): string | null => {
+  const ans = String(rawAnswer || '').trim();
+  if (!ans) return null;
+  const upper = ans.toUpperCase();
+  const letterMap: Record<string, number> = {
+    A: 0,
+    'OPTION A': 0,
+    '1': 0,
+    B: 1,
+    'OPTION B': 1,
+    '2': 1,
+    C: 2,
+    'OPTION C': 2,
+    '3': 2,
+    D: 3,
+    'OPTION D': 3,
+    '4': 3
+  };
+  if (upper in letterMap) {
+    const idx = letterMap[upper];
+    return options[idx] ? options[idx] : null;
+  }
+  const exactIdx = options.findIndex((o) => o.trim().toLowerCase() === ans.toLowerCase());
+  return exactIdx >= 0 ? options[exactIdx] : null;
+};
+
+const parseQuizQuestionRows = (rows: string[][]): {
+  parsedQuestions: DraftQuestion[];
+  skippedRows: number[];
+} => {
+  if (rows.length === 0) {
+    return { parsedQuestions: [], skippedRows: [] };
+  }
+
+  const firstNormalized = rows[0].map((c) => c.toLowerCase().replace(/[^a-z0-9]+/g, '_'));
+  const hasHeader =
+    firstNormalized.some((h) => h.includes('question')) &&
+    (firstNormalized.some((h) => h.includes('option')) || firstNormalized.some((h) => h.includes('correct')));
+
+  const findCol = (candidates: string[], fallback: number) => {
+    if (!hasHeader) return fallback;
+    const found = firstNormalized.findIndex((h) => candidates.some((c) => h === c || h.includes(c)));
+    return found >= 0 ? found : fallback;
+  };
+
+  const colQuestion = findCol(['question_text', 'question'], 0);
+  const colOptA = findCol(['option_a', 'opt_a', 'option1'], 1);
+  const colOptB = findCol(['option_b', 'opt_b', 'option2'], 2);
+  const colOptC = findCol(['option_c', 'opt_c', 'option3'], 3);
+  const colOptD = findCol(['option_d', 'opt_d', 'option4'], 4);
+  const colCorrect = findCol(['correct_answer', 'correct', 'answer'], 5);
+  const colLink = findCol(['question_link', 'link', 'url'], 6);
+
+  const startIdx = hasHeader ? 1 : 0;
+  const parsedQuestions: DraftQuestion[] = [];
+  const skippedRows: number[] = [];
+
+  for (let i = startIdx; i < rows.length; i++) {
+    const r = rows[i];
+    const qText = String(r[colQuestion] ?? '').trim();
+    const opts: [string, string, string, string] = [
+      String(r[colOptA] ?? '').trim(),
+      String(r[colOptB] ?? '').trim(),
+      String(r[colOptC] ?? '').trim(),
+      String(r[colOptD] ?? '').trim()
+    ];
+    const resolved = resolveCorrectAnswerOption(String(r[colCorrect] ?? ''), opts);
+    const qLink = String(r[colLink] ?? '').trim();
+
+    if (!qText || opts.some((o) => !o) || !resolved) {
+      skippedRows.push(i + 1);
+    } else {
+      parsedQuestions.push({
+        questionText: qText,
+        questionLink: qLink,
+        options: opts,
+        correctAnswer: resolved,
+        marks: 2
+      });
+    }
+  }
+
+  return { parsedQuestions, skippedRows };
+};
+
+const parseQuizTemplateContent = (rawText: string): {
+  parsedQuestions: DraftQuestion[];
+  skippedRows: number[];
+  meta?: {
+    title?: string;
+    instructions?: string;
+    questionLink?: string;
+    durationMinutes?: number;
+  };
+} => {
+  const trimmed = rawText.replace(/^\uFEFF/, '').trim();
+  if (!trimmed) {
+    return { parsedQuestions: [], skippedRows: [] };
+  }
+
+  // JSON Template Support
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    const data = JSON.parse(trimmed);
+    const list: any[] = Array.isArray(data) ? data : Array.isArray(data?.questions) ? data.questions : [];
+    const parsedQuestions: DraftQuestion[] = [];
+    const skippedRows: number[] = [];
+
+    list.forEach((item, idx) => {
+      const qText = String(item?.questionText ?? item?.question_text ?? item?.question ?? '').trim();
+      const rawOpts = Array.isArray(item?.options)
+        ? item.options
+        : [
+            item?.option_a ?? item?.optionA ?? '',
+            item?.option_b ?? item?.optionB ?? '',
+            item?.option_c ?? item?.optionC ?? '',
+            item?.option_d ?? item?.optionD ?? ''
+          ];
+      const opts: [string, string, string, string] = [
+        String(rawOpts[0] ?? '').trim(),
+        String(rawOpts[1] ?? '').trim(),
+        String(rawOpts[2] ?? '').trim(),
+        String(rawOpts[3] ?? '').trim()
+      ];
+      const resolved = resolveCorrectAnswerOption(
+        String(item?.correctAnswer ?? item?.correct_answer ?? item?.answer ?? ''),
+        opts
+      );
+      const qLink = String(item?.questionLink ?? item?.question_link ?? '').trim();
+
+      if (!qText || opts.some((o) => !o) || !resolved) {
+        skippedRows.push(idx + 1);
+      } else {
+        parsedQuestions.push({
+          questionText: qText,
+          questionLink: qLink,
+          options: opts,
+          correctAnswer: resolved,
+          marks: Number(item?.marks) || 2
+        });
+      }
+    });
+
+    return {
+      parsedQuestions,
+      skippedRows,
+      meta: !Array.isArray(data)
+        ? {
+            title: typeof data?.title === 'string' ? data.title.trim() : undefined,
+            instructions: typeof data?.instructions === 'string' ? data.instructions.trim() : undefined,
+            questionLink: typeof data?.questionLink === 'string' ? data.questionLink.trim() : undefined,
+            durationMinutes: Number(data?.durationMinutes) > 0 ? Number(data.durationMinutes) : undefined
+          }
+        : undefined
+    };
+  }
+
+  // CSV Template Support
+  return parseQuizQuestionRows(parseCsvRows(trimmed));
+};
 
 export const QuizManagementView: React.FC = () => {
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
@@ -24,6 +258,8 @@ export const QuizManagementView: React.FC = () => {
   const [showCreateModal, setShowCreateModal] = useState<boolean>(false);
   const [inspectQuizId, setInspectQuizId] = useState<string | null>(null);
   const [inspectData, setInspectData] = useState<any | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
+  const [isDeleting, setIsDeleting] = useState<boolean>(false);
 
   // Form State
   const [title, setTitle] = useState('');
@@ -34,10 +270,16 @@ export const QuizManagementView: React.FC = () => {
   const [batch, setBatch] = useState<string>('A');
   const [totalMarks, setTotalMarks] = useState<10 | 15 | 20>(20);
   const [durationMinutes, setDurationMinutes] = useState<number>(20);
+  const [assignedDate, setAssignedDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [dueDate, setDueDate] = useState<string>(() => new Date(Date.now() + 86400000 * 7).toISOString().split('T')[0]);
+  const [slotStartTime, setSlotStartTime] = useState<string>('00:00');
+  const [slotEndTime, setSlotEndTime] = useState<string>('23:59');
   const [allocationType, setAllocationType] = useState<'all' | 'batch' | 'specific'>('all');
   const [students, setStudents] = useState<any[]>([]);
   const [selectedStudents, setSelectedStudents] = useState<string[]>([]);
   const [studentSearch, setStudentSearch] = useState('');
+  const [forAbsence, setForAbsence] = useState<boolean>(false);
+  const [absenceNote, setAbsenceNote] = useState<string>('');
   
   // Dynamic Questions list
   const [questions, setQuestions] = useState<Array<{
@@ -59,6 +301,12 @@ export const QuizManagementView: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+
+  // Quiz Template state
+  const [templateImportMode, setTemplateImportMode] = useState<'replace' | 'append'>('replace');
+  const [showPasteTemplate, setShowPasteTemplate] = useState<boolean>(false);
+  const [templatePasteText, setTemplatePasteText] = useState<string>('');
+  const [templateFeedback, setTemplateFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const loadQuizzes = async () => {
     setIsLoading(true);
@@ -193,6 +441,7 @@ export const QuizManagementView: React.FC = () => {
     try {
       const effectiveBatch = allocationType === 'batch' ? batch : 'all';
       const effectiveTotalMarks: 10 | 15 | 20 = questions.length === 10 ? 20 : totalMarks;
+      const safeDuration = Math.max(1, Math.min(180, Math.round(Number(durationMinutes) || 20)));
       await api.createQuiz({
         title,
         instructions,
@@ -203,8 +452,16 @@ export const QuizManagementView: React.FC = () => {
         allocationType,
         selectedStudents,
         totalMarks: effectiveTotalMarks,
-        durationMinutes,
-        questions: syncQuestionMarks(questions, effectiveTotalMarks)
+        durationMinutes: safeDuration,
+        assignedDate,
+        dueDate,
+        slotStartTime,
+        slotEndTime,
+        slotTimezoneOffset: new Date().getTimezoneOffset(),
+        questions: syncQuestionMarks(questions, effectiveTotalMarks),
+        forAbsence,
+        absenceDate: assignedDate,
+        absenceNote: absenceNote.trim() || undefined
       });
 
       const targetDesc =
@@ -225,6 +482,141 @@ export const QuizManagementView: React.FC = () => {
     }
   };
 
+  const applyTemplateQuestions = (
+    imported: DraftQuestion[],
+    sourceLabel: string,
+    skippedRows: number[] = [],
+    meta?: { title?: string; instructions?: string; questionLink?: string; durationMinutes?: number }
+  ) => {
+    setErrorMsg(null);
+    if (imported.length === 0) {
+      setTemplateFeedback({
+        type: 'error',
+        text: `No valid MCQ rows found in ${sourceLabel}. Ensure each row has question_text, option_a, option_b, option_c, option_d, and correct_answer (A/B/C/D or exact option text).`
+      });
+      return;
+    }
+
+    const isBlankDefault =
+      questions.length === 1 &&
+      !questions[0].questionText.trim() &&
+      questions[0].options.every((o) => !o.trim()) &&
+      !questions[0].correctAnswer.trim();
+
+    const shouldReplace = isBlankDefault || templateImportMode === 'replace';
+    const nextList = shouldReplace ? imported : [...questions, ...imported];
+    const effectiveTotal: 10 | 15 | 20 = nextList.length === 10 ? 20 : totalMarks;
+    if (nextList.length === 10 && totalMarks !== 20) {
+      setTotalMarks(20);
+    }
+
+    setQuestions(syncQuestionMarks(nextList, effectiveTotal));
+    if (meta?.title && !title.trim()) setTitle(meta.title);
+    if (meta?.instructions && !instructions.trim()) setInstructions(meta.instructions);
+    if (meta?.questionLink && !questionLink.trim()) setQuestionLink(meta.questionLink);
+    if (meta?.durationMinutes) setDurationMinutes(meta.durationMinutes);
+
+    const skippedNote =
+      skippedRows.length > 0 ? ` (${skippedRows.length} incomplete row${skippedRows.length === 1 ? '' : 's'} skipped)` : '';
+    setTemplateFeedback({
+      type: 'success',
+      text: `${shouldReplace ? 'Loaded' : 'Added'} ${imported.length} MCQ question${imported.length === 1 ? '' : 's'} from ${sourceLabel}${skippedNote}.`
+    });
+  };
+
+  const handleDownloadQuizTemplate = () => {
+    downloadQuizTemplateXlsx('SMARTLAB_Quiz_Template.xlsx');
+
+    if (showCreateModal) {
+      setTemplateFeedback({
+        type: 'success',
+        text: 'Downloaded SMARTLAB_Quiz_Template.xlsx (10 sample MCQ rows). Edit it directly in Excel or Google Sheets and upload it here.'
+      });
+    } else {
+      setSuccessMsg('Downloaded SMARTLAB_Quiz_Template.xlsx. Open it in Excel/Sheets to edit your questions, then upload it inside "Create New Quiz".');
+    }
+  };
+
+  const handleUseSampleTemplate = () => {
+    const sampleQuestions: DraftQuestion[] = QUIZ_TEMPLATE_SAMPLE_ROWS.map((row) => ({
+      questionText: row.questionText,
+      questionLink: row.questionLink || '',
+      options: [...row.options],
+      correctAnswer: resolveCorrectAnswerOption(row.correctLetter, row.options) || row.options[0],
+      marks: 2
+    }));
+
+    applyTemplateQuestions(sampleQuestions, 'Built-in 10-Question Sample Template', [], {
+      title: 'Programming & CS Fundamentals Quiz',
+      instructions: 'Answer all 10 multiple-choice questions within the allotted time. Each question carries 2 marks.'
+    });
+  };
+
+  const handleTemplateFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const lowerName = file.name.toLowerCase();
+    if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls') || lowerName.endsWith('.ods')) {
+      try {
+        const rows = await parseExcelFileToRows(file);
+        const { parsedQuestions, skippedRows } = parseQuizQuestionRows(rows);
+        applyTemplateQuestions(parsedQuestions, file.name, skippedRows);
+      } catch {
+        setTemplateFeedback({
+          type: 'error',
+          text: `Could not parse Excel file "${file.name}". Ensure it follows the SMARTLAB Quiz Template columns.`
+        });
+      }
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const text = String(reader.result || '');
+        const { parsedQuestions, skippedRows, meta } = parseQuizTemplateContent(text);
+        applyTemplateQuestions(parsedQuestions, file.name, skippedRows, meta);
+      } catch {
+        setTemplateFeedback({
+          type: 'error',
+          text: `Could not parse "${file.name}". Please upload a valid Excel (.xlsx), CSV, or JSON quiz template.`
+        });
+      }
+    };
+    reader.onerror = () => {
+      setTemplateFeedback({
+        type: 'error',
+        text: `Failed to read "${file.name}". Please try again.`
+      });
+    };
+    reader.readAsText(file);
+  };
+
+  const handleApplyPastedTemplate = () => {
+    if (!templatePasteText.trim()) {
+      setTemplateFeedback({
+        type: 'error',
+        text: 'Paste CSV or JSON template rows first before applying.'
+      });
+      return;
+    }
+    try {
+      const { parsedQuestions, skippedRows, meta } = parseQuizTemplateContent(templatePasteText);
+      applyTemplateQuestions(parsedQuestions, 'pasted template', skippedRows, meta);
+      if (parsedQuestions.length > 0) {
+        setTemplatePasteText('');
+        setShowPasteTemplate(false);
+      }
+    } catch {
+      setTemplateFeedback({
+        type: 'error',
+        text: 'Could not parse the pasted template text. Check CSV columns or JSON formatting.'
+      });
+    }
+  };
+
   const resetForm = () => {
     setTitle('');
     setInstructions('');
@@ -235,8 +627,19 @@ export const QuizManagementView: React.FC = () => {
     setAllocationType('all');
     setSelectedStudents([]);
     setStudentSearch('');
+    setForAbsence(false);
+    setAbsenceNote('');
     setTotalMarks(20);
     setDurationMinutes(20);
+    setAssignedDate(new Date().toISOString().split('T')[0]);
+    setDueDate(new Date(Date.now() + 86400000 * 7).toISOString().split('T')[0]);
+    setSlotStartTime('00:00');
+    setSlotEndTime('23:59');
+    setTemplateImportMode('replace');
+    setShowPasteTemplate(false);
+    setTemplatePasteText('');
+    setTemplateFeedback(null);
+    setErrorMsg(null);
     setQuestions([
       {
         questionText: '',
@@ -246,6 +649,27 @@ export const QuizManagementView: React.FC = () => {
         marks: 20
       }
     ]);
+  };
+
+  const handleConfirmDeleteQuiz = async () => {
+    if (!deleteTarget) return;
+    setIsDeleting(true);
+    setErrorMsg(null);
+    try {
+      await api.deleteQuiz(deleteTarget.id);
+      if (inspectData?.quiz?.id === deleteTarget.id) {
+        setInspectData(null);
+        setInspectQuizId(null);
+      }
+      setSuccessMsg(`Quiz "${deleteTarget.title}" deleted successfully.`);
+      setDeleteTarget(null);
+      loadQuizzes();
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to delete quiz.');
+      setDeleteTarget(null);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   const filteredStudents = students.filter(
@@ -271,6 +695,23 @@ export const QuizManagementView: React.FC = () => {
     }
   };
 
+  const handleToggleQuizStart = async (quiz: Quiz) => {
+    const nextStarted = !Boolean(quiz.is_started);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const res = await api.toggleQuizStart(quiz.id, nextStarted);
+      setQuizzes((prev) =>
+        prev.map((q) =>
+          q.id === quiz.id ? { ...q, is_started: res.isStarted, started_at: res.startedAt } : q
+        )
+      );
+      setSuccessMsg(res.message);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to update quiz start status.');
+    }
+  };
+
   return (
     <div className="space-y-6">
       
@@ -286,13 +727,24 @@ export const QuizManagementView: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={() => { resetForm(); setShowCreateModal(true); }}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs tracking-wide shadow-md shadow-purple-600/30 transition cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Create New Quiz</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleDownloadQuizTemplate}
+            className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold text-xs transition cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+            <span>Download Quiz Template (.xlsx)</span>
+          </button>
+
+          <button
+            onClick={() => { resetForm(); setShowCreateModal(true); }}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs tracking-wide shadow-md shadow-purple-600/30 transition cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Create New Quiz</span>
+          </button>
+        </div>
       </div>
 
       {successMsg && (
@@ -325,9 +777,17 @@ export const QuizManagementView: React.FC = () => {
                 <span className="px-2.5 py-1 rounded-lg bg-purple-600/20 text-purple-400 border border-purple-500/30 font-mono text-xs font-bold">
                   {quiz.total_marks} Total Marks
                 </span>
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                  Published
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${
+                      quiz.is_started
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                        : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                    }`}
+                  >
+                    {quiz.is_started ? 'Started (Live)' : 'Waiting for Start'}
+                  </span>
+                </div>
               </div>
 
               <div>
@@ -356,6 +816,23 @@ export const QuizManagementView: React.FC = () => {
                   <HelpCircle className="w-3.5 h-3.5 text-purple-400" />
                   <span>Questions: {quiz.question_count ?? 0}</span>
                 </div>
+                {(quiz.assigned_date || quiz.slot_start_time) && (
+                  <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 bg-slate-950/60 border border-slate-800/80 px-2.5 py-1.5 rounded-lg">
+                    <div className="flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                      <span>Slot (24h):</span>
+                      <span className="text-cyan-300 font-mono font-semibold">
+                        {quiz.slot_start_time || '00:00'} – {quiz.slot_end_time || '23:59'}
+                      </span>
+                    </div>
+                    {quiz.assigned_date && (
+                      <span className="text-slate-400 font-mono text-[10px]">
+                        {quiz.assigned_date}
+                        {quiz.due_date && quiz.due_date !== quiz.assigned_date ? ` → ${quiz.due_date}` : ''}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               {quiz.question_link && (
@@ -382,18 +859,50 @@ export const QuizManagementView: React.FC = () => {
               </div>
             </div>
 
-            <div className="pt-3 border-t border-slate-800 flex items-center justify-between">
+            <div className="pt-3 border-t border-slate-800 flex items-center justify-between gap-2">
               <span className="text-[11px] text-slate-500">
                 Created: {new Date(quiz.created_at).toLocaleDateString()}
               </span>
 
-              <button
-                onClick={() => handleInspectQuiz(quiz.id)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer"
-              >
-                <Eye className="w-3.5 h-3.5" />
-                <span>View Results & Questions</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleToggleQuizStart(quiz)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    quiz.is_started
+                      ? 'bg-rose-600/90 hover:bg-rose-500 text-white shadow-sm shadow-rose-600/30'
+                      : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/30'
+                  }`}
+                >
+                  {quiz.is_started ? (
+                    <>
+                      <Square className="w-3 h-3" />
+                      <span>Stop Quiz</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-3.5 h-3.5" />
+                      <span>Start Quiz</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleInspectQuiz(quiz.id)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>View Results</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget({ id: quiz.id, title: quiz.title })}
+                  title="Delete Quiz"
+                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-900/60 text-slate-400 hover:text-rose-300 border border-slate-700 hover:border-rose-500/40 transition cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
           </div>
           ))}
@@ -483,15 +992,125 @@ export const QuizManagementView: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-300 mb-1">Duration (Minutes) *</label>
+                  <label className="block font-semibold text-slate-300 mb-1">
+                    Time to Complete (Minutes) *
+                  </label>
                   <input
                     type="number"
-                    min={5}
-                    max={120}
+                    min={1}
+                    max={180}
                     value={durationMinutes}
                     onChange={(e) => setDurationMinutes(Number(e.target.value))}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-purple-500 font-mono"
                   />
+                </div>
+              </div>
+
+              {/* Quiz Completion Window & 24-Hour Time Slot */}
+              <div className="space-y-3 p-3.5 bg-slate-950/70 border border-slate-800 rounded-xl">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="font-semibold text-slate-200 text-xs flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>Quiz Availability Schedule &amp; Completion Time (24-Hour Format) *</span>
+                  </label>
+                  <span className="text-[11px] font-mono text-cyan-300 bg-cyan-500/10 border border-cyan-500/30 px-2 py-0.5 rounded-md">
+                    {slotStartTime} – {slotEndTime} • {durationMinutes} mins limit
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-400 mb-1">Start Date *</label>
+                    <input
+                      type="date"
+                      value={assignedDate}
+                      onChange={(e) => setAssignedDate(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white focus:outline-none focus:border-purple-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-400 mb-1">Closing / Deadline Date *</label>
+                    <input
+                      type="date"
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white focus:outline-none focus:border-purple-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-2.5">
+                    <span className="block text-[11px] font-semibold text-slate-400 mb-1.5">Slot Start Time (24h HH:mm)</span>
+                    <div className="flex items-center gap-2">
+                      <select
+                        aria-label="Quiz Start Hour"
+                        value={slotStartTime.split(':')[0] || '00'}
+                        onChange={(e) => setSlotStartTime(`${e.target.value}:${slotStartTime.split(':')[1] || '00'}`)}
+                        className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono focus:outline-none focus:border-cyan-500"
+                      >
+                        {HOURS_24.map(h => (
+                          <option key={h} value={h}>{h} hr</option>
+                        ))}
+                      </select>
+                      <span className="text-slate-400 font-bold">:</span>
+                      <select
+                        aria-label="Quiz Start Minute"
+                        value={slotStartTime.split(':')[1] || '00'}
+                        onChange={(e) => setSlotStartTime(`${slotStartTime.split(':')[0] || '00'}:${e.target.value}`)}
+                        className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono focus:outline-none focus:border-cyan-500"
+                      >
+                        {MINUTES_24.map(m => (
+                          <option key={m} value={m}>{m} min</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-2.5">
+                    <span className="block text-[11px] font-semibold text-slate-400 mb-1.5">Slot End Time (24h HH:mm)</span>
+                    <div className="flex items-center gap-2">
+                      <select
+                        aria-label="Quiz End Hour"
+                        value={slotEndTime.split(':')[0] || '23'}
+                        onChange={(e) => setSlotEndTime(`${e.target.value}:${slotEndTime.split(':')[1] || '59'}`)}
+                        className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono focus:outline-none focus:border-cyan-500"
+                      >
+                        {HOURS_24.map(h => (
+                          <option key={h} value={h}>{h} hr</option>
+                        ))}
+                      </select>
+                      <span className="text-slate-400 font-bold">:</span>
+                      <select
+                        aria-label="Quiz End Minute"
+                        value={slotEndTime.split(':')[1] || '59'}
+                        onChange={(e) => setSlotEndTime(`${slotEndTime.split(':')[0] || '23'}:${e.target.value}`)}
+                        className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono focus:outline-none focus:border-cyan-500"
+                      >
+                        {MINUTES_24.map(m => (
+                          <option key={m} value={m}>{m} min</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="text-slate-400">Quick Completion Time:</span>
+                  {[10, 15, 20, 30, 45, 60].map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => setDurationMinutes(mins)}
+                      className={`px-2.5 py-1 rounded-lg font-mono font-semibold border transition cursor-pointer ${
+                        durationMinutes === mins
+                          ? 'bg-purple-600 border-purple-500 text-white'
+                          : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {mins}m
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -595,6 +1214,27 @@ export const QuizManagementView: React.FC = () => {
                     </div>
                   </div>
                 )}
+
+                <div className="bg-purple-950/20 border border-purple-500/30 rounded-xl p-3 space-y-2 mt-2">
+                  <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-purple-200">
+                    <input
+                      type="checkbox"
+                      checked={forAbsence}
+                      onChange={(e) => setForAbsence(e.target.checked)}
+                      className="accent-purple-500"
+                    />
+                    <span>Assign as Makeup Quiz for Absence (Appears in Student&apos;s Absence Labs &amp; Quizzes tab)</span>
+                  </label>
+                  {forAbsence && (
+                    <input
+                      type="text"
+                      value={absenceNote}
+                      onChange={(e) => setAbsenceNote(e.target.value)}
+                      placeholder="Optional note for absent student(s), e.g. Makeup quiz for missed lab"
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500"
+                    />
+                  )}
+                </div>
               </div>
 
               <div>
@@ -624,6 +1264,130 @@ export const QuizManagementView: React.FC = () => {
                 <p className="text-[11px] text-slate-400">
                   Share an external question link with students. You can publish a link-only quiz (by removing MCQs below) or include both the link and MCQ questions.
                 </p>
+              </div>
+
+              {/* Quiz Template: Download, Upload, Paste, or Load Sample */}
+              <div className="bg-slate-950/80 border border-purple-500/30 rounded-xl p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="font-semibold text-slate-100 flex items-center gap-1.5">
+                      <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                      <span>Quiz Template (Download &amp; Add Questions)</span>
+                    </h4>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Download the Excel (.xlsx) spreadsheet template, fill your MCQs in Excel or Google Sheets, and upload or paste it directly into this quiz.
+                    </p>
+                  </div>
+
+                  {questions.length > 0 && !(questions.length === 1 && !questions[0].questionText.trim()) && (
+                    <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-lg p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setTemplateImportMode('replace')}
+                        className={`px-2 py-1 rounded-md font-semibold transition cursor-pointer ${
+                          templateImportMode === 'replace'
+                            ? 'bg-purple-600 text-white'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        Replace
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTemplateImportMode('append')}
+                        className={`px-2 py-1 rounded-md font-semibold transition cursor-pointer ${
+                          templateImportMode === 'append'
+                            ? 'bg-purple-600 text-white'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        Append
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDownloadQuizTemplate}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 font-semibold text-xs transition cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download Excel Template (.xlsx)</span>
+                  </button>
+
+                  <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/40 font-semibold text-xs transition cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Upload Template (.xlsx / .csv / .json)</span>
+                    <input
+                      type="file"
+                      accept=".xlsx,.xls,.csv,.txt,.json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,application/json"
+                      onChange={handleTemplateFileUpload}
+                      className="hidden"
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={handleUseSampleTemplate}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/40 font-semibold text-xs transition cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Load 10-Q Sample Template</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowPasteTemplate((prev) => !prev)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold text-xs transition cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>{showPasteTemplate ? 'Hide Paste Box' : 'Paste CSV / JSON'}</span>
+                  </button>
+                </div>
+
+                <div className="text-[11px] text-slate-400 bg-slate-900/70 border border-slate-800 rounded-lg px-2.5 py-1.5 font-mono overflow-x-auto whitespace-nowrap">
+                  Columns: question_text, option_a, option_b, option_c, option_d, correct_answer (A/B/C/D or exact option), question_link
+                </div>
+
+                {showPasteTemplate && (
+                  <div className="space-y-2 pt-1">
+                    <textarea
+                      rows={4}
+                      value={templatePasteText}
+                      onChange={(e) => setTemplatePasteText(e.target.value)}
+                      placeholder={'question_text,option_a,option_b,option_c,option_d,correct_answer,question_link\n"What is LIFO?",Queue,Stack,Tree,Graph,B,'}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-slate-100 font-mono text-[11px] focus:outline-none focus:border-purple-500"
+                    />
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={handleApplyPastedTemplate}
+                        className="px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-semibold text-xs transition cursor-pointer"
+                      >
+                        Apply Pasted Template to Quiz
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {templateFeedback && (
+                  <div
+                    className={`p-2.5 rounded-lg border text-[11px] flex items-center gap-2 ${
+                      templateFeedback.type === 'success'
+                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                        : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                    }`}
+                  >
+                    {templateFeedback.type === 'success' ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>{templateFeedback.text}</span>
+                  </div>
+                )}
               </div>
 
               {/* Dynamic Questions Builder */}
@@ -879,6 +1643,39 @@ export const QuizManagementView: React.FC = () => {
                 )}
               </div>
 
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Quiz Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4">
+            <div className="flex items-center gap-3 text-rose-400">
+              <Trash2 className="w-6 h-6" />
+              <h3 className="text-base font-bold text-white">Delete Quiz</h3>
+            </div>
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Are you sure you want to delete <strong className="text-white">&quot;{deleteTarget.title}&quot;</strong>? All questions, student allocations, and student attempts for this quiz will be permanently removed.
+            </p>
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={handleConfirmDeleteQuiz}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-xs font-bold shadow-lg shadow-rose-600/30 transition cursor-pointer"
+              >
+                {isDeleting ? 'Deleting...' : 'Yes, Delete Quiz'}
+              </button>
             </div>
           </div>
         </div>

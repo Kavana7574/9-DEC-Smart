@@ -66,10 +66,20 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({ assignments })
   }, [selectedAssignId]);
 
   const activeAssignment = assignments.find(a => a.id === selectedAssignId);
+  const journalMaxMarks = activeAssignment?.journal_weight ?? 15;
 
   const handleOpenEvaluation = async (sub: Submission) => {
     setInspectSubmission(sub);
-    setMarks(sub.marks_obtained !== null && sub.marks_obtained !== undefined ? sub.marks_obtained : (activeAssignment?.max_marks || 20));
+    const maxAllowed = activeAssignment?.max_marks || 20;
+    const suggestedMarks =
+      sub.marks_obtained !== null && sub.marks_obtained !== undefined
+        ? sub.marks_obtained
+        : sub.code_verdict === 'Wrong'
+        ? 0
+        : sub.code_verdict === 'Partial'
+        ? Math.round((maxAllowed * ((sub.suitability_score ?? 40) / 100)) * 2) / 2
+        : maxAllowed;
+    setMarks(suggestedMarks);
     setRecordMarks('');
     setFeedback(sub.feedback || '');
     setFeedbackMsg(null);
@@ -93,8 +103,8 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({ assignments })
       await api.evaluateSubmission(inspectSubmission.id, marks, feedback);
       if (recordMarks.trim() !== '' && selectedAssignId) {
         const numRec = Number(recordMarks);
-        if (!Number.isFinite(numRec) || numRec < 0 || numRec > 20) {
-          setFeedbackMsg({ type: 'error', text: 'Record marks must be between 0 and 20.' });
+        if (!Number.isFinite(numRec) || numRec < 0 || numRec > journalMaxMarks) {
+          setFeedbackMsg({ type: 'error', text: `Lab journal marks must be between 0 and ${journalMaxMarks}.` });
           setIsEvaluating(false);
           return;
         }
@@ -105,7 +115,7 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({ assignments })
           remarks: feedback
         });
       }
-      setFeedbackMsg({ type: 'success', text: 'Evaluation and record marks saved successfully!' });
+      setFeedbackMsg({ type: 'success', text: 'Evaluation and lab journal marks saved successfully!' });
       
       // Update local state
       setSubmissions(prev => prev.map(s => s.id === inspectSubmission.id ? {
@@ -195,6 +205,7 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({ assignments })
                   <th className="py-3 px-4">Language</th>
                   <th className="py-3 px-4">Submitted At</th>
                   <th className="py-3 px-4">Compilations</th>
+                  <th className="py-3 px-4">Auto Check</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4">Marks</th>
                   <th className="py-3 px-4 text-right">Actions</th>
@@ -219,6 +230,21 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({ assignments })
                       <span className="px-2 py-0.5 rounded bg-blue-950/60 border border-blue-500/30 text-blue-300 text-[11px] font-bold">
                         {sub.compilation_count} Runs
                       </span>
+                    </td>
+                    <td className="py-3.5 px-4" title={sub.validation_reason || ''}>
+                      {sub.code_verdict && sub.code_verdict !== 'Pending' ? (
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                          sub.code_verdict === 'Correct'
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                            : sub.code_verdict === 'Partial'
+                            ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                            : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                        }`}>
+                          {sub.code_verdict} ({sub.suitability_score ?? 0}%)
+                        </span>
+                      ) : (
+                        <span className="text-slate-500 text-[11px] italic">Pending</span>
+                      )}
                     </td>
                     <td className="py-3.5 px-4">
                       <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
@@ -313,6 +339,26 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({ assignments })
                 </div>
               </div>
 
+              {/* Automated Correctness & Suitability Check Banner */}
+              {inspectSubmission.code_verdict && inspectSubmission.code_verdict !== 'Pending' && (
+                <div className={`p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                  inspectSubmission.code_verdict === 'Correct'
+                    ? 'bg-emerald-950/35 border-emerald-500/40 text-emerald-200'
+                    : inspectSubmission.code_verdict === 'Partial'
+                    ? 'bg-amber-950/35 border-amber-500/40 text-amber-200'
+                    : 'bg-rose-950/45 border-rose-500/40 text-rose-200'
+                }`}>
+                  <div>
+                    <span className="font-bold uppercase tracking-wider mr-2">
+                      Auto-Detection: {inspectSubmission.code_verdict} ({inspectSubmission.suitability_score ?? 0}% Suitable)
+                    </span>
+                    <span className="text-slate-200">
+                      {inspectSubmission.validation_reason || ''}
+                    </span>
+                  </div>
+                </div>
+              )}
+
               {/* Submitted Code Viewer in Monaco */}
               <div className="space-y-1">
                 <label className="text-xs font-bold uppercase tracking-wider text-slate-300">
@@ -365,14 +411,14 @@ export const SubmissionsView: React.FC<SubmissionsViewProps> = ({ assignments })
 
                 <div>
                   <label className="block text-xs font-bold text-emerald-300 mb-1">
-                    Lab Record Marks (0–20)
+                    Lab Journal Marks (0–{journalMaxMarks})
                   </label>
                   <input
                     type="number"
                     min={0}
-                    max={20}
+                    max={journalMaxMarks}
                     step={0.5}
-                    placeholder="0–20"
+                    placeholder={`0–${journalMaxMarks}`}
                     value={recordMarks}
                     onChange={(e) => setRecordMarks(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-emerald-300 font-mono font-bold text-sm focus:outline-none focus:border-emerald-500"

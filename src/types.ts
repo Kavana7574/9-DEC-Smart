@@ -52,6 +52,9 @@ export interface Assignment {
   instructions?: string;
   permitted_languages: ProgrammingLanguage[];
   max_marks: number;
+  execution_weight?: number;
+  viva_weight?: number;
+  journal_weight?: number;
   assigned_date: string;
   due_date: string;
   branch: Branch;
@@ -63,6 +66,8 @@ export interface Assignment {
   allocation_type: 'all' | 'batch' | 'specific';
   status: 'draft' | 'published';
   created_at: string;
+  sample_input?: string;
+  expected_output?: string;
   // Dynamic student fields
   submission_status?: 'Pending' | 'In Progress' | 'Submitted' | 'Evaluated' | 'Late';
   marks_obtained?: number | null;
@@ -75,6 +80,21 @@ export interface Assignment {
   is_work_time_active?: boolean;
   work_time_reason?: string;
   work_time_message?: string;
+  is_locked?: boolean;
+  is_student_lab_locked?: boolean;
+  lock_source?: 'none' | 'assignment' | 'attendance' | 'scheduled_slot';
+  attendance_status?: 'Present' | 'Absent' | null;
+  lock_reason?: string | null;
+  scheduled_locks?: LabLockSchedule[];
+}
+
+export type CodeValidationVerdict = 'Correct' | 'Partial' | 'Wrong' | 'Pending';
+
+export interface CodeValidationResult {
+  verdict: 'Correct' | 'Partial' | 'Wrong';
+  isCorrect: boolean;
+  suitabilityScore: number;
+  reason: string;
 }
 
 export interface Submission {
@@ -92,6 +112,9 @@ export interface Submission {
   evaluated_by?: string | null;
   compilation_count: number;
   execution_result?: string;
+  code_verdict?: CodeValidationVerdict;
+  suitability_score?: number;
+  validation_reason?: string | null;
   branch?: string;
   semester?: number;
 }
@@ -121,6 +144,11 @@ export interface Quiz {
   total_marks: 10 | 15 | 20;
   marks_per_question: number;
   duration_minutes: number;
+  assigned_date?: string | null;
+  due_date?: string | null;
+  slot_start_time?: string | null;
+  slot_end_time?: string | null;
+  slot_timezone_offset?: number | null;
   start_time: string;
   end_time: string;
   status: 'draft' | 'published';
@@ -131,6 +159,11 @@ export interface Quiz {
   question_count?: number;
   allocated_count?: number;
   attempt_count?: number;
+  is_work_time_active?: boolean;
+  work_time_reason?: string;
+  work_time_message?: string;
+  is_started?: boolean;
+  started_at?: string | null;
 }
 
 export interface QuizAttempt {
@@ -194,6 +227,8 @@ export interface ExecutionResponse {
   executionTimeMs: number;
   memoryKb?: number;
   engine: string;
+  executionId?: string;
+  validation?: CodeValidationResult;
   studentCompilationCount?: number;
   assignmentExecution?: {
     totalExecutions: number;
@@ -227,6 +262,14 @@ export interface StudentPerformanceEvaluation {
   record_marks?: number;
   conduction_marks?: number;
   quiz_marks?: number;
+  execution_weight?: number;
+  viva_weight?: number;
+  journal_weight?: number;
+  lab_allocated_marks?: number;
+  viva_allocated_marks?: number;
+  allocated_total_marks?: number;
+  allocated_earned_marks?: number;
+  has_allocated_viva?: number;
   copy_paste_penalty?: number;
   code_correctness_marks: number;
   completion_marks: number;
@@ -239,6 +282,9 @@ export interface StudentPerformanceEvaluation {
   final_score: number;
   flagged_suspicious?: number;
   flag_reason?: string | null;
+  code_verdict?: CodeValidationVerdict;
+  code_validation_reason?: string | null;
+  suitability_score?: number;
   active_seconds?: number;
   idle_seconds?: number;
   paste_count?: number;
@@ -273,9 +319,20 @@ export interface MyProgressAssignment {
     recordMarks: number;
     conductionMarks: number;
     quizMarks: number;
+    executionWeight?: number;
+    vivaWeight?: number;
+    journalWeight?: number;
+    labAllocatedMarks?: number;
+    vivaAllocatedMarks?: number;
+    allocatedTotalMarks?: number;
+    allocatedEarnedMarks?: number;
+    hasAllocatedViva?: boolean;
     copyPastePenalty: number;
     copyPasteDetected: boolean;
     flagReason?: string | null;
+    codeVerdict?: CodeValidationVerdict;
+    codeValidationReason?: string | null;
+    suitabilityScore?: number;
     codeCorrectnessMarks: number;
     completionMarks: number;
     activityEffortMarks: number;
@@ -293,6 +350,9 @@ export interface MyProgressAssignment {
     status: string;
     compilationCount: number;
     executionResult?: string;
+    codeVerdict?: CodeValidationVerdict;
+    suitabilityScore?: number;
+    validationReason?: string | null;
   } | null;
 }
 
@@ -326,6 +386,12 @@ export interface PerformanceStudentRow {
   recordMarks?: number;
   conductionMarks?: number;
   quizMarks?: number;
+  executionWeight?: number;
+  vivaWeight?: number;
+  journalWeight?: number;
+  allocatedTotalMarks?: number;
+  allocatedEarnedMarks?: number;
+  hasAllocatedViva?: boolean;
   copyPasteViolations?: number;
   codeCorrectnessMarks: number;
   totalExecutions: number;
@@ -344,6 +410,9 @@ export interface AssignmentMonitoringItem {
   subject: string;
   dueDate: string;
   maxMarks: number;
+  executionWeight?: number;
+  vivaWeight?: number;
+  journalWeight?: number;
   allocatedCount: number;
   submittedCount: number;
   pendingCount: number;
@@ -399,6 +468,11 @@ export interface ScoreExportStudent {
   recordMarks?: number;
   conductionMarks?: number;
   quizMarks?: number;
+  executionWeight?: number;
+  vivaWeight?: number;
+  journalWeight?: number;
+  allocatedTotalMarks?: number;
+  allocatedEarnedMarks?: number;
   copyPasteViolations?: number;
   avgLabScore: number;
   totalFacultyMarks: number;
@@ -426,12 +500,24 @@ export interface RecordMarkStudent {
   semester: number;
   batch: string;
   recordMarks: number;
+  recordMaxMarks?: number;
   hasUploadedRecord: boolean;
   remarks: string;
   updatedAt: string | null;
   slotAttendanceMarks: number;
   conductionMarks: number;
   quizMarks: number;
+  executionWeight?: number;
+  vivaWeight?: number;
+  journalWeight?: number;
+  labAllocatedMarks?: number;
+  vivaAllocatedMarks?: number;
+  allocatedTotalMarks?: number;
+  allocatedEarnedMarks?: number;
+  hasAllocatedViva?: boolean;
+  codeVerdict?: CodeValidationVerdict;
+  codeValidationReason?: string | null;
+  suitabilityScore?: number;
   executionCount: number;
   executionPenalty: number;
   copyPastePenalty: number;
@@ -445,8 +531,209 @@ export interface RecordMarksResponse {
     lab_number: number;
     branch: string;
     semester: number;
+    max_marks?: number;
+    execution_weight?: number;
+    viva_weight?: number;
+    journal_weight?: number;
   };
+  journalMaxMarks?: number;
   students: RecordMarkStudent[];
 }
 
+export type LabAbsenceStatus = 'Pending' | 'Approved' | 'Rejected';
+
+export interface LabAbsenceRequest {
+  id: string;
+  student_id: string;
+  student_usn: string;
+  student_name: string;
+  department: string;
+  branch: string;
+  semester: number;
+  batch: string;
+  subject_id?: string | null;
+  subject_name: string;
+  lab_session_date: string;
+  lab_start_time: string;
+  lab_end_time: string;
+  reason: string;
+  supporting_document_url?: string | null;
+  supporting_document_name?: string | null;
+  status: LabAbsenceStatus;
+  faculty_id?: string | null;
+  faculty_name?: string | null;
+  faculty_comment?: string | null;
+  decided_by_faculty_id?: string | null;
+  decided_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AppNotification {
+  id: string;
+  recipient_id: string;
+  recipient_role: 'Student' | 'Faculty';
+  request_id?: string | null;
+  title: string;
+  message: string;
+  is_read: boolean;
+  created_at: string;
+  request?: Partial<LabAbsenceRequest> | null;
+}
+
+export interface LabAbsenceSubjectOption {
+  id: string;
+  subject: string;
+  title: string;
+  lab_number: number;
+  assigned_date?: string;
+  slot_start_time?: string;
+  slot_end_time?: string;
+  faculty_name?: string;
+}
+
+export interface LabAbsenceOptionsResponse {
+  student: {
+    id: string;
+    name: string;
+    usn: string;
+    department: string;
+    branch: string;
+    semester: number;
+    batch: string;
+  };
+  subjects: LabAbsenceSubjectOption[];
+}
+
+export interface AttendanceRosterStudent {
+  id: string;
+  name: string;
+  usn: string;
+  email: string;
+  branch: string;
+  semester: number;
+  batch: string;
+  status: 'Present' | 'Absent' | null;
+  labLocked: boolean;
+  remarks: string;
+  updatedAt: string | null;
+  approvedAbsence: boolean;
+  absenceReason?: string | null;
+  absenceSubject?: string | null;
+}
+
+export interface AttendanceScheduledAssignment {
+  id: string;
+  lab_number: number;
+  title: string;
+  subject: string;
+  branch: string;
+  semester: number;
+  batch: string;
+  assigned_date: string;
+  due_date: string;
+  slot_start_time?: string;
+  slot_end_time?: string;
+  is_locked: boolean;
+}
+
+export interface LabLockSchedule {
+  id: string;
+  assignment_id: string;
+  branch: string;
+  semester: string;
+  batch: string;
+  lock_date: string;
+  slot_start_time: string;
+  slot_end_time: string;
+  timezone_offset: number;
+  reason?: string | null;
+  is_active: boolean | number;
+  isCurrentlyActive?: boolean;
+  assignmentTitle?: string;
+  created_by?: string | null;
+  created_at: string;
+}
+
+export interface WorkspaceLockStatus {
+  isLocked: boolean;
+  lockSource: 'none' | 'assignment' | 'attendance' | 'scheduled_slot';
+  attendanceStatus: 'Present' | 'Absent' | null;
+  reason: string | null;
+  scheduledLocks: LabLockSchedule[];
+}
+
+export interface AttendanceRosterResponse {
+  date: string;
+  assignmentId: string;
+  selectedAssignment: AttendanceScheduledAssignment | null;
+  scheduledAssignments: AttendanceScheduledAssignment[];
+  availableBatches: string[];
+  students: AttendanceRosterStudent[];
+  lockSchedules?: LabLockSchedule[];
+}
+
+export interface AbsenceAssignedWorkItem {
+  id: string;
+  student_usn: string;
+  absence_request_id?: string | null;
+  attendance_id?: string | null;
+  item_type: 'lab' | 'quiz';
+  item_id: string;
+  absence_date?: string | null;
+  subject_name?: string | null;
+  faculty_id?: string | null;
+  faculty_name?: string | null;
+  note?: string | null;
+  created_at: string;
+  absence_request?: Partial<LabAbsenceRequest> | null;
+  assignment?: Assignment | null;
+  quiz?: Quiz | null;
+}
+
+export interface FacultyAbsenceAssignmentItem {
+  id: string;
+  student_usn: string;
+  absence_request_id?: string | null;
+  attendance_id?: string | null;
+  item_type: 'lab' | 'quiz';
+  item_id: string;
+  absence_date?: string | null;
+  subject_name?: string | null;
+  faculty_name?: string | null;
+  note?: string | null;
+  created_at: string;
+  item_title: string;
+  item_meta: string;
+  is_started?: boolean;
+}
+
+export interface FacultyAbsenceCatalogResponse {
+  labs: Array<{
+    id: string;
+    lab_number: number;
+    title: string;
+    subject: string;
+    branch: string;
+    semester: number;
+    batch: string;
+    max_marks: number;
+    assigned_date: string;
+    due_date: string;
+    faculty_name: string;
+  }>;
+  quizzes: Array<{
+    id: string;
+    title: string;
+    branch: string;
+    semester: number;
+    batch: string;
+    total_marks: number;
+    duration_minutes: number;
+    assigned_date?: string | null;
+    is_started: boolean;
+    faculty_name: string;
+    question_count: number;
+  }>;
+}
 

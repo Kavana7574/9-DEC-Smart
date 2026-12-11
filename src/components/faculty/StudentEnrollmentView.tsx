@@ -5,20 +5,11 @@ import {
   Users, 
   Search, 
   Filter, 
-  ShieldCheck, 
-  ShieldAlert, 
-  Camera, 
   User as UserIcon, 
-  Mail, 
-  Calendar, 
-  Building2, 
-  Cpu, 
-  Award,
   X,
   CheckCircle2,
   AlertCircle
 } from 'lucide-react';
-import { FaceCaptureModal } from '../auth/FaceCaptureModal.tsx';
 
 export const StudentEnrollmentView: React.FC = () => {
   const [students, setStudents] = useState<any[]>([]);
@@ -28,9 +19,8 @@ export const StudentEnrollmentView: React.FC = () => {
   const [selectedBatch, setSelectedBatch] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  // Selected student for Profile modal or Face re-enrollment
+  // Selected student for Profile modal
   const [profileModalStudent, setProfileModalStudent] = useState<any | null>(null);
-  const [reEnrollUsn, setReEnrollUsn] = useState<string | null>(null);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
   const [actionErrorMsg, setActionErrorMsg] = useState<string | null>(null);
 
@@ -72,32 +62,6 @@ export const StudentEnrollmentView: React.FC = () => {
     loadStudents();
   };
 
-  const handleFaceReEnrolled = async (faceVector: number[], qualityScore: number) => {
-    if (!reEnrollUsn) return;
-    try {
-      await fetch('/api/auth/re-enroll-face', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${localStorage.getItem('smartlab_auth_token')}`
-        },
-        body: JSON.stringify({
-          usn: reEnrollUsn,
-          faceVector,
-          qualityScore
-        })
-      });
-
-      setActionSuccessMsg(`Face biometric re-enrolled successfully for ${reEnrollUsn}.`);
-      setReEnrollUsn(null);
-      loadStudents();
-      setTimeout(() => setActionSuccessMsg(null), 4000);
-    } catch (err: any) {
-      setActionErrorMsg(err.message || 'Face re-enrollment failed');
-      setTimeout(() => setActionErrorMsg(null), 5000);
-    }
-  };
-
   return (
     <div className="space-y-6">
       
@@ -108,7 +72,7 @@ export const StudentEnrollmentView: React.FC = () => {
           Student Enrollment Directory
         </h2>
         <p className="text-xs text-slate-400">
-          Search, filter, inspect biometric enrollment status, and manage face re-enrollment for registered students.
+          Search, filter, update lab batches, and inspect enrollment profiles for registered students.
         </p>
       </div>
 
@@ -225,7 +189,6 @@ export const StudentEnrollmentView: React.FC = () => {
                   <th className="py-3 px-4">Branch & Semester</th>
                   <th className="py-3 px-4">Batch</th>
                   <th className="py-3 px-4">Email Address</th>
-                  <th className="py-3 px-4">Face Biometrics</th>
                   <th className="py-3 px-4">Total Runs</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
@@ -258,19 +221,6 @@ export const StudentEnrollmentView: React.FC = () => {
                     <td className="py-3.5 px-4 text-slate-400 font-mono text-[11px]">
                       {st.email}
                     </td>
-                    <td className="py-3.5 px-4">
-                      {st.face_enrolled ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                          Enrolled
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                          <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
-                          Pending
-                        </span>
-                      )}
-                    </td>
                     <td className="py-3.5 px-4 font-mono font-semibold text-blue-300">
                       {st.total_compilations}
                     </td>
@@ -281,13 +231,6 @@ export const StudentEnrollmentView: React.FC = () => {
                           className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition cursor-pointer"
                         >
                           View Profile
-                        </button>
-                        <button
-                          onClick={() => setReEnrollUsn(st.usn)}
-                          className="p-1 rounded-lg bg-slate-800 hover:bg-blue-900/40 text-slate-400 hover:text-blue-300 transition cursor-pointer"
-                          title="Re-enroll Face Biometric"
-                        >
-                          <Camera className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </td>
@@ -351,35 +294,18 @@ export const StudentEnrollmentView: React.FC = () => {
 
               <div className="bg-slate-950/80 p-3 rounded-xl border border-slate-800 flex items-center justify-between">
                 <div>
-                  <span className="text-slate-400 block text-[11px]">Biometric Status:</span>
+                  <span className="text-slate-400 block text-[11px]">Account Status:</span>
                   <span className="font-bold text-emerald-400">
-                    {profileModalStudent.face_enrolled ? '128-D Facial Embedding Active' : 'Not Enrolled'}
+                    Active Academic Account
                   </span>
                 </div>
-                <button
-                  onClick={() => {
-                    const target = profileModalStudent.usn;
-                    setProfileModalStudent(null);
-                    setReEnrollUsn(target);
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs cursor-pointer"
-                >
-                  Re-enroll Face
-                </button>
+                <span className="font-mono text-[11px] text-purple-300">
+                  Batch {profileModalStudent.batch || 'A'}
+                </span>
               </div>
             </div>
           </div>
         </div>
-      )}
-
-      {/* Face Re-Enrollment Modal */}
-      {reEnrollUsn && (
-        <FaceCaptureModal
-          mode="reenroll"
-          usn={reEnrollUsn}
-          onConfirm={handleFaceReEnrolled}
-          onCancel={() => setReEnrollUsn(null)}
-        />
       )}
 
     </div>

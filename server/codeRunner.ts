@@ -20,6 +20,7 @@ export interface ExecutionResponse {
   executionTimeMs: number;
   memoryKb?: number;
   engine: 'gcc' | 'g++' | 'openjdk' | 'python-sandbox' | 'sqlite-sandbox' | 'judge0' | 'compiler-engine' | string;
+  executionId?: string;
 }
 
 // Sample in-memory SQL database environment with college datasets
@@ -174,6 +175,19 @@ export async function executePythonSandbox(code: string, stdin = ''): Promise<Ex
 
       let stdout = '';
       let stderr = '';
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try { py.kill('SIGKILL'); } catch {}
+        resolve({
+          status: 'timeout',
+          output: stdout,
+          error: 'Execution timed out after 5 seconds (possible infinite loop).',
+          executionTimeMs: Date.now() - startTime,
+          engine: 'python-sandbox'
+        });
+      }, 5000);
 
       py.stdin.on('error', () => {});
       if (stdin) {
@@ -190,6 +204,9 @@ export async function executePythonSandbox(code: string, stdin = ''): Promise<Ex
       });
 
       py.on('error', (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
         resolve({
           status: 'runtime_error',
           output: stdout,
@@ -200,6 +217,9 @@ export async function executePythonSandbox(code: string, stdin = ''): Promise<Ex
       });
 
       py.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
         const duration = Date.now() - startTime;
         if (code !== 0) {
           const isSyntax = stderr.includes('SyntaxError') || stderr.includes('IndentationError');
@@ -839,6 +859,7 @@ export async function executeCode(req: ExecutionRequest): Promise<ExecutionRespo
         result.executionTimeMs,
         new Date().toISOString()
       );
+      result.executionId = execId;
 
       // Record activity event
       db.prepare(`
